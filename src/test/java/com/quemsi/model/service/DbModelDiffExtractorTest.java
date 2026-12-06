@@ -147,6 +147,51 @@ public class DbModelDiffExtractorTest {
     }
 
     @Test
+    public void givenIndexDefinitionDiffers_whenExtract_thenReturnModify() {
+        DbModel source = new DbModel();
+        DbTable table = source.addTable("idx_table");
+        table.addColumn(column("code", "varchar", true));
+        addIndex(source, table, "idx_code", "btree", "code");
+        source.getIndexes().values().iterator().next().get("idx_code")
+            .setDefinition("CREATE INDEX idx_code ON idx_table USING btree (lower(code))");
+
+        DbModel target = new DbModel();
+        DbTable targetTable = target.addTable("idx_table");
+        targetTable.addColumn(column("code", "varchar", true));
+        addIndex(target, targetTable, "idx_code", "btree", "code");
+
+        DbModelDiff diff = extractor.extract(source, target);
+
+        assertThat(findOp(diff, DbIndexDiffOp.class, DiffOpType.MODIFY, "idx_code"), notNullValue());
+    }
+
+    @Test
+    public void givenUniqueConstraintDefinitionDiffers_whenExtract_thenReturnModify() {
+        DbModel source = new DbModel();
+        DbTable table = source.addTable("idx_table");
+        table.addColumn(column("code", "varchar", true));
+        source.getContraintInfos().add(ContraintInfo.builder()
+            .tableName("idx_table")
+            .constraintName("uk_code")
+            .columnName("code")
+            .definition("UNIQUE NULLS NOT DISTINCT (code)")
+            .build());
+
+        DbModel target = new DbModel();
+        DbTable targetTable = target.addTable("idx_table");
+        targetTable.addColumn(column("code", "varchar", true));
+        target.getContraintInfos().add(ContraintInfo.builder()
+            .tableName("idx_table")
+            .constraintName("uk_code")
+            .columnName("code")
+            .build());
+
+        DbModelDiff diff = extractor.extract(source, target);
+
+        assertThat(findOp(diff, DbUniqueConstraintDiffOp.class, DiffOpType.MODIFY, "uk_code"), notNullValue());
+    }
+
+    @Test
     public void givenSequencesAddedAndRemoved_whenExtract_thenReturnSequenceOperations() {
         DbModel source = new DbModel();
         source.getSequences().add(DbSequence.builder()

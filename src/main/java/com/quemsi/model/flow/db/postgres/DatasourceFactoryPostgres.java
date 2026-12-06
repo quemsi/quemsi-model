@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -84,42 +85,30 @@ order by rel.relname, con.conname, ak.ord
 ;
 	""";
     private static final String SQL_FOR_INDEXES = """
-select * from (
-  select 
-    ns.nspname as schema_name,
-    t.relname as table_name,
-    i.relname as index_name,
-    a.attname as column_name,
-    array_position(ix.indkey, a.attnum) + 1 SEQ_IN_INDEX,
-    not ix.indisunique NON_UNIQUE,
-    it.index_type
-  from
-    pg_class t,
-    pg_class i,
-    pg_index ix,
-    pg_attribute a,
-    pg_namespace ns,
-    (
-    	SELECT tab.relname as table_name, cls.relname as index_name, am.amname as index_type
-		FROM pg_index idx 
-		JOIN pg_class cls ON cls.oid=idx.indexrelid
-		JOIN pg_class tab ON tab.oid=idx.indrelid
-		JOIN pg_am am ON am.oid=cls.relam
-    ) it
-  where
-    t.oid = ix.indrelid
-    and i.oid = ix.indexrelid
-    and a.attrelid = t.oid
-    and a.attnum = ANY(ix.indkey)
-    and t.relkind = 'r'
-    and t.relnamespace = ns.oid
-    and i.relname not in (select con.conname from pg_constraint con)
-    and it.table_name = t.relname
-    and it.index_name = i.relname
-    and ns.nspname in {inValues}
-) iq
-order by
-  iq.table_name, iq.index_name, iq.seq_in_index
+select
+  n.nspname as schema_name,
+  t.relname as table_name,
+  i.relname as index_name,
+  ix.indisunique as is_unique,
+  am.amname as index_type,
+  pg_catalog.pg_get_indexdef(i.oid) as index_def,
+  a.attname as column_name,
+  k.ord as seq_in_index,
+  (k.ord <= ix.indnkeyatts) as is_key
+from pg_catalog.pg_index ix
+join pg_catalog.pg_class i on i.oid = ix.indexrelid
+join pg_catalog.pg_class t on t.oid = ix.indrelid
+join pg_catalog.pg_namespace n on n.oid = t.relnamespace
+join pg_catalog.pg_am am on am.oid = i.relam
+left join lateral unnest(ix.indkey) with ordinality as k(attnum, ord) on k.attnum > 0
+left join pg_catalog.pg_attribute a
+  on a.attrelid = t.oid and a.attnum = k.attnum and not a.attisdropped
+where t.relkind = 'r'
+  and n.nspname in {inValues}
+  and not exists (
+    select 1 from pg_catalog.pg_constraint c where c.conindid = ix.indexrelid
+  )
+order by t.relname, i.relname, k.ord nulls last
 ;
             """;
 	private static final String SQL_FOR_SEQUENCES = """
@@ -493,7 +482,13 @@ order by table_schema, table_name, trigger_name
 				} else if("u".equals(conType)){	
 					ContraintInfo contraintInfo = contraintInfos.get(constraintName);
 					if(contraintInfo == null){
-						contraintInfo = ContraintInfo.builder().constraintName(constraintName).schema(schemaName).tableName(tableName).columnName(columnName).build();
+						contraintInfo = ContraintInfo.builder()
+							.constraintName(constraintName)
+							.schema(schemaName)
+							.tableName(tableName)
+							.columnName(columnName)
+							.definition(crs.getString("CON_DEF"))
+							.build();
 						contraintInfos.put(constraintName, contraintInfo);
 					}else{
 						contraintInfo.getColumnNames().add(columnName);
@@ -511,16 +506,27 @@ order by table_schema, table_name, trigger_name
 				String tableName = irs.getString("TABLE_NAME");
 				String indexName = irs.getString("INDEX_NAME");
 				String columnName = irs.getString("COLUMN_NAME");
-				boolean nonUnique = irs.getBoolean("NON_UNIQUE");
+				boolean columnAbsent = irs.wasNull();
+				boolean unique = irs.getBoolean("IS_UNIQUE");
 				String indexType = irs.getString("INDEX_TYPE");
+				String indexDef = irs.getString("INDEX_DEF");
 				String qualifiedTableName = CommonHelpers.qualifiedName(schemaName, tableName);
 				if(cur == null || !qualifiedTableName.equals(cur.qualifiedTableName()) || !indexName.equals(cur.getIndexName())){
 					if(cur != null){
 						CommonOps.getOrInit(dbModel.getIndexes(), cur.qualifiedTableName(), () -> new HashMap<>()).put(cur.getIndexName(), cur);
 					}
-					cur = new IndexInfo(schemaName, tableName, indexName, !nonUnique, indexType);
+					cur = new IndexInfo(schemaName, tableName, indexName, unique, indexType);
+					cur.setDefinition(indexDef);
 				}
-				cur.getColumns().add(columnName);
+				if (!columnAbsent && columnName != null) {
+					boolean keyColumn = irs.getBoolean("IS_KEY");
+					if (!irs.wasNull()) {
+						List<String> target = keyColumn ? cur.getColumns() : cur.getExtraColumns();
+						if (!target.contains(columnName)) {
+							target.add(columnName);
+						}
+					}
+				}
 			}
 			if(cur != null){
 				CommonOps.getOrInit(dbModel.getIndexes(), cur.qualifiedTableName(), HashMap::new).put(cur.getIndexName(), cur);

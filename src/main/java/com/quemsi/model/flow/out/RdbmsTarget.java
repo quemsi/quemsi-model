@@ -187,6 +187,11 @@ public class RdbmsTarget extends AbstractStorage {
                     result = t.get() && result;
                 }
 
+                if (result) {
+                    context.logStepInfo(context.getCurrentStep(),
+                        LogMessage.info("creating indexes and unique constraints"));
+                    ddlService.createIndexes(dbModel);
+                }
                 ddlService.enableContraints(allFks);
 
                 if (result) {

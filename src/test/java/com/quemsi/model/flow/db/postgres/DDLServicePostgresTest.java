@@ -398,6 +398,62 @@ public class DDLServicePostgresTest {
     }
 
     @Test
+    public void givenStoredIndexDefinition_whenDdlFrom_thenReplayItWithIfNotExists() {
+        DbModelDiff diff = new DbModelDiff();
+        IndexInfo index = new IndexInfo("public", "components", "components_kee_branch_uuid", true, "btree");
+        index.getColumns().add("branch_uuid");
+        index.setDefinition(
+            "CREATE UNIQUE INDEX components_kee_branch_uuid ON public.components USING btree (lower(kee), branch_uuid) NULLS NOT DISTINCT");
+        diff.getOperations().add(DbIndexDiffOp.builder()
+            .opType(DiffOpType.CREATE)
+            .qualifiedName("public.components_kee_branch_uuid")
+            .tableQualifiedName("public.components")
+            .newIndex(index)
+            .build());
+
+        List<String> statements = ddlService.ddlFrom(diff, createEmptyDbModel());
+
+        assertThat(statements, hasSize(1));
+        assertThat(statements.get(0), equalTo(
+            "CREATE UNIQUE INDEX IF NOT EXISTS components_kee_branch_uuid ON public.components USING btree (lower(kee), branch_uuid) NULLS NOT DISTINCT;"));
+    }
+
+    @Test
+    public void givenColumnOnlyUniqueIndex_whenIndexDdl_thenBuildFromColumns() {
+        IndexInfo index = new IndexInfo("public", "components", "components_kee_branch_uuid", true, "btree");
+        index.getColumns().add("kee");
+        index.getColumns().add("branch_uuid");
+
+        String sql = DDLServicePostgres.indexDdl(index, "\"public\".\"components\"");
+
+        assertThat(sql, equalTo(
+            "CREATE UNIQUE INDEX IF NOT EXISTS \"components_kee_branch_uuid\" ON \"public\".\"components\" USING btree (\"kee\", \"branch_uuid\")"));
+    }
+
+    @Test
+    public void givenUniqueConstraintDefinition_whenDdlFrom_thenReplayConstraintBody() {
+        DbModelDiff diff = new DbModelDiff();
+        ContraintInfo constraint = ContraintInfo.builder()
+            .constraintName("components_kee_branch_uuid")
+            .schema("public")
+            .tableName("components")
+            .columnName("kee")
+            .columnName("branch_uuid")
+            .definition("UNIQUE NULLS NOT DISTINCT (kee, branch_uuid)")
+            .build();
+        diff.getOperations().add(DbUniqueConstraintDiffOp.builder()
+            .opType(DiffOpType.CREATE)
+            .qualifiedName("public.components_kee_branch_uuid")
+            .newConstraint(constraint)
+            .build());
+
+        List<String> statements = ddlService.ddlFrom(diff, createEmptyDbModel());
+
+        assertThat(statements.get(0), equalTo(
+            "ALTER TABLE ONLY \"public\".\"components\" ADD CONSTRAINT \"components_kee_branch_uuid\" UNIQUE NULLS NOT DISTINCT (kee, branch_uuid);"));
+    }
+
+    @Test
     public void givenIndexDropOperation_whenDdlFrom_thenReturnDropIndexStatement() {
         DbModelDiff diff = new DbModelDiff();
         IndexInfo index = new IndexInfo(null, "users", "idx_email", false, "btree");

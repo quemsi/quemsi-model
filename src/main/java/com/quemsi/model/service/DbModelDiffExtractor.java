@@ -518,7 +518,8 @@ public class DbModelDiffExtractor {
         return Objects.equals(left.getConstraintName(), right.getConstraintName())
             && Objects.equals(left.getSchema(), right.getSchema())
             && Objects.equals(left.getTableName(), right.getTableName())
-            && Objects.equals(left.getColumnNames(), right.getColumnNames());
+            && Objects.equals(left.getColumnNames(), right.getColumnNames())
+            && Objects.equals(left.getDefinition(), right.getDefinition());
     }
 
     private boolean sameCheckConstraint(CheckConstraint left, CheckConstraint right) {
@@ -535,6 +536,7 @@ public class DbModelDiffExtractor {
             && left.isUnique() == right.isUnique()
             && Objects.equals(left.getIndexType(), right.getIndexType())
             && Objects.equals(left.getColumns(), right.getColumns())
+            && Objects.equals(left.getDefinition(), right.getDefinition())
             && Objects.equals(left.getExtraColumns(), right.getExtraColumns())
             && Objects.equals(left.getXmlSecondaryType(), right.getXmlSecondaryType())
             && Objects.equals(left.getUsingXmlIndexName(), right.getUsingXmlIndexName());

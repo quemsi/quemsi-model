@@ -45,15 +45,23 @@ import com.quemsi.model.flow.db.sql.diff.DiffEntityType;
 import com.quemsi.model.flow.db.sql.diff.DiffOpType;
 import com.quemsi.model.util.CommonHelpers;
 
-import lombok.AllArgsConstructor;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
-@AllArgsConstructor
 @NoArgsConstructor
 public class DDLServicePostgres implements DDLService{
     private Connection conn;
+	/**
+	 * Tables already in the database when {@link #createTables} ran.
+	 * Unique constraints are skipped only for those. A catalog read inside
+	 * {@link #createIndexes} would also see tables this restore just created.
+	 */
+	private final Set<String> tablesPresentBeforeCreate = new HashSet<>();
+
+	public DDLServicePostgres(Connection conn) {
+		this.conn = conn;
+	}
 
 	/** Builds a single multi-table DROP CASCADE; returns null when there are no names. */
 	static String buildMultiTableDropSql(String... tableNames) {
@@ -273,6 +281,8 @@ public class DDLServicePostgres implements DDLService{
 		} catch (SQLException e) {
 			throw Exceptions.server("failed-to-create-tables").withCause(e).get();
 		}
+		tablesPresentBeforeCreate.clear();
+		tablesPresentBeforeCreate.addAll(existingTables);
         for(DbSequence seq : dbModel.getSequences()){
             StringBuilder seqStringBuilder = new StringBuilder("CREATE SEQUENCE IF NOT EXISTS ")
 				.append(CommonHelpers.doubleQuotedQualified(seq.getSchema(), seq.getName()));
@@ -355,56 +365,8 @@ public class DDLServicePostgres implements DDLService{
 			sb.append(System.lineSeparator()).append(");");
 			log.info("create script for {} : {}", tableName, sb.toString());
 			scripts.add(sb);
-            Map<String, IndexInfo> indexes = dbModel.indexesForTable(tableName);
-			Set<String> uniqueConstraintNames = uniqueConstraintNamesForTable(dbModel, tableName);
-            for (Map.Entry<String, IndexInfo> entry : indexes.entrySet()) {
-                String indName = entry.getKey();
-				if (indName != null && uniqueConstraintNames.contains(indName)) {
-					log.info("skipping unique-constraint index {} on {}", indName, tableName);
-					continue;
-				}
-                IndexInfo indCols = entry.getValue();
-                StringBuilder indBuilder = new StringBuilder("CREATE ");
-                if(indCols.isUnique()){
-                    indBuilder.append("UNIQUE ");
-                }
-                indBuilder.append("INDEX ").append("IF NOT EXISTS ").append(CommonHelpers.doubleQuoted(indName));
-                indBuilder.append(" ON ").append(quotedTable).append(" USING ").append(indCols.getIndexType()).append(" (");
-                Iterator<String> icIt = indCols.getColumns().iterator();
-                while(icIt.hasNext()){
-                    String ic = icIt.next();
-                    indBuilder.append(CommonHelpers.doubleQuoted(ic));
-                    if(icIt.hasNext()){
-                        indBuilder.append(", ");
-                    }
-                }
-                indBuilder.append(");");
-                log.info("create index {} for table {} : {}", indName, tableName, indBuilder);
-                scripts.add(indBuilder);
-            }
-			
+			/* Secondary indexes and unique constraints are applied after data load. */
 		}
-        for(ContraintInfo contraintInfo : dbModel.getContraintInfos()){
-			if (existingTables.contains(contraintInfo.qualifiedTableName())) {
-				log.info("unique constraint {} on {} skipped, table already exists",
-					contraintInfo.getConstraintName(), contraintInfo.qualifiedTableName());
-				continue;
-			}
-            StringBuilder sb = new StringBuilder("ALTER TABLE ONLY ")
-				.append(CommonHelpers.doubleQuotedQualified(contraintInfo.qualifiedTableName()))
-				.append(" ADD CONSTRAINT ").append(CommonHelpers.doubleQuoted(contraintInfo.getConstraintName())).append(" UNIQUE").append(" (");
-            Iterator<String> cIt = contraintInfo.getColumnNames().iterator();
-            while(cIt.hasNext()){
-                String cName = cIt.next();
-                sb.append(CommonHelpers.doubleQuoted(cName));
-                if(cIt.hasNext()){
-                    sb.append(", ");
-                }
-            }
-            sb.append(");");
-            log.info("create unique constraint {} for table {} : {}", contraintInfo.getConstraintName(), contraintInfo.qualifiedTableName(), sb.toString());
-            scripts.add(sb);
-        }
         for(CheckConstraint checkConstraint : dbModel.getCheckConstraints()){
 			if (existingTables.contains(checkConstraint.qualifiedTableName())) {
 				log.info("check constraint {} on {} skipped, table already exists",
@@ -468,6 +430,143 @@ public class DDLServicePostgres implements DDLService{
 			throw Exceptions.server("failed-to-create-tables").withCause(e).get();
 		}
     }
+
+	@Override
+	public void createIndexes(DbModel dbModel) {
+		if (dbModel == null) {
+			return;
+		}
+		LinkedList<String> scripts = new LinkedList<>();
+		if (dbModel.getContraintInfos() != null) {
+			for (ContraintInfo contraintInfo : dbModel.getContraintInfos()) {
+				if (tablesPresentBeforeCreate.contains(contraintInfo.qualifiedTableName())) {
+					log.info("unique constraint {} on {} skipped, table already existed",
+						contraintInfo.getConstraintName(), contraintInfo.qualifiedTableName());
+					continue;
+				}
+				String sql = uniqueConstraintDdl(contraintInfo);
+				log.info("create unique constraint {} for table {} : {}",
+					contraintInfo.getConstraintName(), contraintInfo.qualifiedTableName(), sql);
+				scripts.add(sql);
+			}
+		}
+		for (String tableName : dbModel.orderedTableNames()) {
+			DbTable table = dbModel.findTable(tableName).orElse(null);
+			if (table == null) {
+				continue;
+			}
+			String quotedTable = CommonHelpers.doubleQuotedQualified(table.getSchema(), table.getName());
+			Set<String> uniqueConstraintNames = uniqueConstraintNamesForTable(dbModel, tableName);
+			for (Map.Entry<String, IndexInfo> entry : dbModel.indexesForTable(tableName).entrySet()) {
+				String indName = entry.getKey();
+				if (indName != null && uniqueConstraintNames.contains(indName)) {
+					log.info("skipping unique-constraint index {} on {}", indName, tableName);
+					continue;
+				}
+				String sql = indexDdl(entry.getValue(), quotedTable);
+				if (sql == null) {
+					continue;
+				}
+				log.info("create index {} for table {} : {}", indName, tableName, sql);
+				scripts.add(sql);
+			}
+		}
+		if (scripts.isEmpty()) {
+			return;
+		}
+		try {
+			Statement s = conn.createStatement();
+			for (String script : scripts) {
+				String sql = stripTrailingSemicolons(script);
+				log.info("ddl : {}", sql);
+				s.addBatch(sql);
+			}
+			log.info("create indexes batch size {}", scripts.size());
+			s.executeBatch();
+		} catch (SQLException e) {
+			log.error("create indexes sql failed", e);
+			throw Exceptions.server("failed-to-create-indexes").withCause(e).get();
+		}
+	}
+
+	/** Replay a stored Postgres index statement, or build one from columns when the backup has none. */
+	public static String indexDdl(IndexInfo index, String quotedTable) {
+		if (index == null) {
+			return null;
+		}
+		if (index.getDefinition() != null && !index.getDefinition().isBlank()) {
+			return withIndexIfNotExists(index.getDefinition());
+		}
+		if (index.getColumns() == null || index.getColumns().isEmpty()) {
+			return null;
+		}
+		StringBuilder indBuilder = new StringBuilder("CREATE ");
+		if (index.isUnique()) {
+			indBuilder.append("UNIQUE ");
+		}
+		indBuilder.append("INDEX IF NOT EXISTS ").append(CommonHelpers.doubleQuoted(index.getIndexName()));
+		indBuilder.append(" ON ").append(quotedTable);
+		if (index.getIndexType() != null && !index.getIndexType().isEmpty()) {
+			indBuilder.append(" USING ").append(index.getIndexType());
+		}
+		indBuilder.append(" (");
+		Iterator<String> icIt = index.getColumns().iterator();
+		while (icIt.hasNext()) {
+			indBuilder.append(CommonHelpers.doubleQuoted(icIt.next()));
+			if (icIt.hasNext()) {
+				indBuilder.append(", ");
+			}
+		}
+		indBuilder.append(")");
+		return indBuilder.toString();
+	}
+
+	public static String uniqueConstraintDdl(ContraintInfo constraint) {
+		StringBuilder sb = new StringBuilder("ALTER TABLE ONLY ")
+			.append(CommonHelpers.doubleQuotedQualified(constraint.qualifiedTableName()))
+			.append(" ADD CONSTRAINT ").append(CommonHelpers.doubleQuoted(constraint.getConstraintName())).append(" ");
+		if (constraint.getDefinition() != null && !constraint.getDefinition().isBlank()) {
+			sb.append(stripTrailingSemicolons(constraint.getDefinition()));
+		} else {
+			sb.append("UNIQUE (");
+			Iterator<String> cIt = constraint.getColumnNames().iterator();
+			while (cIt.hasNext()) {
+				sb.append(CommonHelpers.doubleQuoted(cIt.next()));
+				if (cIt.hasNext()) {
+					sb.append(", ");
+				}
+			}
+			sb.append(")");
+		}
+		return sb.toString();
+	}
+
+	static String withIndexIfNotExists(String definition) {
+		String sql = stripTrailingSemicolons(definition);
+		if (startsWithIgnoreCase(sql, "CREATE UNIQUE INDEX IF NOT EXISTS")
+			|| startsWithIgnoreCase(sql, "CREATE INDEX IF NOT EXISTS")) {
+			return sql;
+		}
+		if (startsWithIgnoreCase(sql, "CREATE UNIQUE INDEX")) {
+			return "CREATE UNIQUE INDEX IF NOT EXISTS" + sql.substring("CREATE UNIQUE INDEX".length());
+		}
+		if (startsWithIgnoreCase(sql, "CREATE INDEX")) {
+			return "CREATE INDEX IF NOT EXISTS" + sql.substring("CREATE INDEX".length());
+		}
+		return sql;
+	}
+
+	private static boolean startsWithIgnoreCase(String sql, String prefix) {
+		return sql.regionMatches(true, 0, prefix, 0, prefix.length());
+	}
+
+	private static String stripTrailingSemicolons(String sql) {
+		String trimmed = sql == null ? "" : sql.trim();
+		while (trimmed.endsWith(";")) {
+			trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
+		}
+		return trimmed;
+	}
 
     @Override
     public void createFunctions(DbModel dbModel) {
@@ -985,20 +1084,7 @@ public class DDLServicePostgres implements DDLService{
     }
     
     private String generateAddUniqueConstraintSql(ContraintInfo constraint) {
-        StringBuilder sb = new StringBuilder("ALTER TABLE ONLY ").append(CommonHelpers.doubleQuotedQualified(constraint.qualifiedTableName()))
-            .append(" ADD CONSTRAINT ").append(CommonHelpers.doubleQuoted(constraint.getConstraintName())).append(" UNIQUE (");
-        
-        Iterator<String> cIt = constraint.getColumnNames().iterator();
-        while (cIt.hasNext()) {
-            String cName = cIt.next();
-            sb.append(CommonHelpers.doubleQuoted(cName));
-            if (cIt.hasNext()) {
-                sb.append(", ");
-            }
-        }
-        sb.append(");");
-        
-        return sb.toString();
+        return uniqueConstraintDdl(constraint) + ";";
     }
     
     private List<String> generateCheckConstraintSql(DbCheckConstraintDiffOp operation, DiffOpType opType) {
@@ -1070,31 +1156,8 @@ public class DDLServicePostgres implements DDLService{
     }
     
     private String generateCreateIndexSql(IndexInfo index, String tableQualifiedName) {
-        StringBuilder sb = new StringBuilder("CREATE ");
-        if (index.isUnique()) {
-            sb.append("UNIQUE ");
-        }
-        sb.append("INDEX IF NOT EXISTS ");
-        
-        sb.append(CommonHelpers.doubleQuoted(index.getIndexName()))
-			.append(" ON ").append(CommonHelpers.doubleQuotedQualified(tableQualifiedName));
-        
-        if (index.getIndexType() != null && !index.getIndexType().isEmpty()) {
-            sb.append(" USING ").append(index.getIndexType());
-        }
-        
-        sb.append(" (");
-        Iterator<String> icIt = index.getColumns().iterator();
-        while (icIt.hasNext()) {
-            String ic = icIt.next();
-            sb.append(CommonHelpers.doubleQuoted(ic));
-            if (icIt.hasNext()) {
-                sb.append(", ");
-            }
-        }
-        sb.append(");");
-        
-        return sb.toString();
+        String sql = indexDdl(index, CommonHelpers.doubleQuotedQualified(tableQualifiedName));
+        return sql == null ? "" : sql + ";";
     }
     
     private List<String> generateSequenceSql(DbSequenceDiffOp operation, DiffOpType opType) {

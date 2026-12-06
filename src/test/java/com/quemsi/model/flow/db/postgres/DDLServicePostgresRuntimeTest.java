@@ -152,6 +152,7 @@ public class DDLServicePostgresRuntimeTest {
 				.put(index.getIndexName(), index);
 
 			ddl.createTables(dbModel);
+			ddl.createIndexes(dbModel);
 		}
 
 		assertThat(recording.batchedSql.stream().anyMatch(s -> s.contains("idx_16985_dept_no")), equalTo(true));
@@ -209,6 +210,7 @@ public class DDLServicePostgresRuntimeTest {
 				.build());
 
 			ddl.createTables(dbModel);
+			ddl.createIndexes(dbModel);
 		}
 
 		assertThat(recording.batchedSql.stream().anyMatch(s ->
@@ -239,11 +241,42 @@ public class DDLServicePostgresRuntimeTest {
 				.build());
 
 			ddl.createTables(dbModel);
+			ddl.createIndexes(dbModel);
 		}
 
 		assertThat(recording.batchedSql.stream().anyMatch(s -> s.contains("CREATE TABLE")), equalTo(false));
 		assertThat(recording.batchedSql.stream().anyMatch(s ->
 			s.contains("boarding_passes_flight_id_boarding_no_key")), equalTo(false));
+	}
+
+	@Test
+	public void createIndexes_addsUniqueConstraintForTableCreatedByThisRestore() throws Exception {
+		RecordingJdbc recording = new RecordingJdbc();
+		recording.catalogAnswers.add(List.of());
+		recording.catalogAnswers.add(List.<String[]>of(new String[] { "bookings" }));
+		recording.catalogAnswers.add(List.<String[]>of(new String[] { "bookings", "boarding_passes" }));
+		try (DDLServicePostgres ddl = new DDLServicePostgres(recording.connection)) {
+			DbModel dbModel = new DbModel();
+			dbModel.setSchemas(Set.of("bookings"));
+			DbTable table = dbModel.addTable("boarding_passes", "bookings");
+			table.addColumn(DbColumn.builder().name("flight_id").dataType("int").columnType("int")
+				.ordinalPosition(1).nullable(false).build());
+			table.getPkColumnNames().add("flight_id");
+			table.setPkConstraintName("boarding_passes_pkey");
+			dbModel.getContraintInfos().add(ContraintInfo.builder()
+				.schema("bookings")
+				.tableName("boarding_passes")
+				.constraintName("boarding_passes_flight_id_boarding_no_key")
+				.columnName("flight_id")
+				.build());
+
+			ddl.createTables(dbModel);
+			ddl.createIndexes(dbModel);
+		}
+
+		assertThat(recording.batchedSql.stream().anyMatch(s ->
+			s.contains("ADD CONSTRAINT \"boarding_passes_flight_id_boarding_no_key\"")
+				&& s.contains("UNIQUE")), equalTo(true));
 	}
 
 	@Test
@@ -296,6 +329,9 @@ public class DDLServicePostgresRuntimeTest {
 		final List<String> executedSql = new ArrayList<>();
 		final List<String> batchedSql = new ArrayList<>();
 		final List<String[]> existingTables = new ArrayList<>();
+		/** Successive prepared-query results. Empty means every query uses {@link #existingTables}. */
+		final List<List<String[]>> catalogAnswers = new ArrayList<>();
+		int catalogAnswerIndex;
 		final AtomicInteger executeBatchCalls = new AtomicInteger();
 		final Connection connection;
 
@@ -338,6 +374,15 @@ public class DDLServicePostgresRuntimeTest {
 		}
 
 		private ResultSet existingTablesResultSet() {
+			List<String[]> rows;
+			if (catalogAnswers.isEmpty()) {
+				rows = existingTables;
+			} else {
+				int i = Math.min(catalogAnswerIndex, catalogAnswers.size() - 1);
+				catalogAnswerIndex++;
+				rows = catalogAnswers.get(i);
+			}
+			List<String[]> snapshot = rows;
 			AtomicInteger row = new AtomicInteger(-1);
 			return (ResultSet) Proxy.newProxyInstance(
 				ResultSet.class.getClassLoader(),
@@ -345,11 +390,11 @@ public class DDLServicePostgresRuntimeTest {
 				(proxy, method, args) -> {
 					String name = method.getName();
 					if ("next".equals(name)) {
-						return row.incrementAndGet() < existingTables.size();
+						return row.incrementAndGet() < snapshot.size();
 					}
 					if ("getString".equals(name) && args != null && args[0] instanceof Integer col) {
 						int i = row.get();
-						return existingTables.get(i)[col - 1];
+						return snapshot.get(i)[col - 1];
 					}
 					if ("close".equals(name) || "isClosed".equals(name)) {
 						return "isClosed".equals(name) ? false : null;

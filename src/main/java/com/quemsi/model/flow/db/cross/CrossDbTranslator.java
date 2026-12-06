@@ -310,6 +310,10 @@ public final class CrossDbTranslator {
 					report.warn("dropped index " + index.getIndexName() + ": " + index.getIndexType());
 					continue;
 				}
+				if (index.getColumns() == null || index.getColumns().isEmpty()) {
+					report.warn("dropped index " + index.getIndexName() + " because it has no portable columns");
+					continue;
+				}
 				if (!columnsPresent(model, index.getSchemaName(), index.getTableName(), index.getColumns())) {
 					report.warn("dropped index " + index.getIndexName() + " because a column was omitted");
 					continue;
@@ -319,6 +323,7 @@ public final class CrossDbTranslator {
 					index.getColumnPrefixLengths().clear();
 				}
 				index.setIndexType(writer.btreeIndexType());
+				index.setDefinition(null);
 				rewritten.computeIfAbsent(index.qualifiedTableName(), key -> new LinkedHashMap<>()).put(index.getIndexName(), index);
 			}
 		}
@@ -845,6 +850,13 @@ public final class CrossDbTranslator {
 		if (model.getXmlSchemaCollections() != null) {
 			for (var collection : model.getXmlSchemaCollections()) {
 				report.warn("omitted xml schema collection " + collection.getName());
+			}
+		}
+		if (model.getContraintInfos() != null) {
+			for (ContraintInfo info : model.getContraintInfos()) {
+				if (info != null) {
+					info.setDefinition(null);
+				}
 			}
 		}
 		model.setViews(new java.util.LinkedList<>());

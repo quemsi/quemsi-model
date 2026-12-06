@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 
 import com.quemsi.commons.util.BaseRuntimeException;
 import com.quemsi.model.dto.DatasourceType;
+import com.quemsi.model.flow.db.postgres.DDLServicePostgres;
 import com.quemsi.model.flow.db.sql.DbColumn;
 import com.quemsi.model.flow.db.sql.DbEnumType;
 import com.quemsi.model.flow.db.sql.DbModel;
@@ -143,6 +144,52 @@ public class CrossDbTranslatorTest {
 		assertThat(tag.isUnique(), is(true));
 		assertThat(tag.getFilter(), equalTo("[restore_tag_name] IS NOT NULL"));
 		assertThat(joined(plan), containsString("multiple null keys are allowed"));
+	}
+
+	@Test
+	public void postgresIndexDefinitionIsClearedAndExpressionOnlyIndexIsDropped() {
+		DbModel model = new DbModel();
+		model.setSourceType(DatasourceType.POSTGRES.name());
+		model.setSchemas(Set.of("public"));
+		DbTable table = model.addTable("components", "public");
+		table.addColumn(DbColumn.builder().name("kee").dataType("varchar").columnType("varchar")
+			.ordinalPosition(1).maxLength(1000).nullable(true).build());
+		table.addColumn(DbColumn.builder().name("branch_uuid").dataType("varchar").columnType("varchar")
+			.ordinalPosition(2).maxLength(50).nullable(false).build());
+		IndexInfo unique = new IndexInfo("public", "components", "components_kee_branch_uuid", true, "btree");
+		unique.getColumns().add("kee");
+		unique.getColumns().add("branch_uuid");
+		unique.setDefinition(
+			"CREATE UNIQUE INDEX components_kee_branch_uuid ON public.components USING btree (kee, branch_uuid) NULLS NOT DISTINCT");
+		IndexInfo expression = new IndexInfo("public", "components", "components_lower_kee", false, "btree");
+		expression.setDefinition("CREATE INDEX components_lower_kee ON public.components USING btree (lower(kee))");
+		model.getIndexes().computeIfAbsent("public.components", key -> new LinkedHashMap<>()).put(unique.getIndexName(), unique);
+		model.getIndexes().get("public.components").put(expression.getIndexName(), expression);
+
+		CrossDbTranslator.translate(model, DatasourceType.SQLSERVER);
+
+		IndexInfo restored = model.indexesForTable("dbo.components").get("components_kee_branch_uuid");
+		assertThat(restored.getDefinition(), equalTo(null));
+		assertThat(restored.getColumns(), containsInAnyOrder("kee", "branch_uuid"));
+		assertThat(model.indexesForTable("dbo.components").containsKey("components_lower_kee"), equalTo(false));
+	}
+
+	@Test
+	public void sqlServerUniqueConstraintBecomesPostgresColumnConstraint() {
+		DbModel model = new DbModel();
+		model.setSourceType(DatasourceType.SQLSERVER.name());
+		model.setSchemas(Set.of("dbo"));
+		DbTable table = model.addTable("Widget", "dbo");
+		table.addColumn(DbColumn.builder().name("name").dataType("nvarchar").columnType("nvarchar")
+			.ordinalPosition(1).maxLength(50).nullable(false).build());
+		model.getContraintInfos().add(new ContraintInfo("uk_name", "dbo", "Widget", List.of("name")));
+
+		CrossDbTranslator.translate(model, DatasourceType.POSTGRES);
+
+		ContraintInfo constraint = model.getContraintInfos().get(0);
+		assertThat(constraint.getDefinition(), equalTo(null));
+		assertThat(DDLServicePostgres.uniqueConstraintDdl(constraint), equalTo(
+			"ALTER TABLE ONLY \"dbo\".\"Widget\" ADD CONSTRAINT \"uk_name\" UNIQUE (\"name\")"));
 	}
 
 	@Test

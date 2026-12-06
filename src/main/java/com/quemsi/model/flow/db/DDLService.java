@@ -15,6 +15,13 @@ public interface DDLService extends AutoCloseable {
 	void disableConstraints(Set<ReferenceInfo> constraints);
 	void enableContraints(Set<ReferenceInfo> constraints);
 	void createTables(DbModel dbModel);
+	/**
+	 * Secondary indexes and unique constraints after data load and before foreign keys.
+	 * Postgres replays a stored native definition when the backup has one, and otherwise
+	 * builds the statement from columns so a SQL Server backup still gets a unique key.
+	 */
+	default void createIndexes(DbModel dbModel) {
+	}
 	/** Create/replace routines required by views (e.g. Postgres functions). No-op when unsupported. */
 	void createFunctions(DbModel dbModel);
 	void createViews(DbModel dbModel);

@@ -363,6 +363,11 @@ public class DbModel {
         private String schema;
         private String tableName;
         private LinkedList<String> columnNames;
+        /**
+         * Native constraint body from {@code pg_get_constraintdef}, such as
+         * {@code UNIQUE NULLS NOT DISTINCT (kee, branch_uuid)}. Absent for other engines and older backups.
+         */
+        private String definition;
         
         public ContraintInfo(
             String constraintName,
@@ -398,12 +403,14 @@ public class DbModel {
             }
             
             public ContraintInfo build() {
-                return new ContraintInfo(
+                ContraintInfo info = new ContraintInfo(
                     this.constraintName,
                     this.schema,
                     this.tableName,
                     this.columnNames != null ? new LinkedList<>(this.columnNames) : new LinkedList<>()
                 );
+                info.setDefinition(this.definition);
+                return info;
             }
         }
 
@@ -459,6 +466,11 @@ public class DbModel {
 		 * Set during cross-database restore so SQL Server unique indexes allow multiple null keys.
 		 */
 		private String filter;
+		/**
+		 * Native {@code CREATE INDEX} statement from {@code pg_get_indexdef}.
+		 * Absent for other engines and older backups; those restores build the index from {@link #columns}.
+		 */
+		private String definition;
         public IndexInfo(String schemaName, String tableName, String indexName, boolean unique, String indexType){
             this.schemaName = schemaName;
             this.tableName = tableName;

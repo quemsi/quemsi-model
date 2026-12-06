@@ -149,6 +149,9 @@ public class SchemaMapping extends AbstractStep{
             
             dbModel.getIndexes().values().stream().flatMap(i -> i.values().stream()).filter(i -> StringUtils.equalsIgnoreCase(i.getSchemaName(), sourceSchema)).forEach(i ->{
                 i.setSchemaName(targetSchema);
+                if (i.getDefinition() != null) {
+                    i.setDefinition(remapSchemaInDefinition(i.getDefinition(), sourceSchema, targetSchema));
+                }
             });
         }
 
