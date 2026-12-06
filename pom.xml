@@ -11,7 +11,8 @@
 		<maven.compiler.source>21</maven.compiler.source>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<org.mapstruct.version>1.3.0.Final</org.mapstruct.version>
-		<local.dist.repository>file:///workspace/local-dist-repository/</local.dist.repository>
+		<nexus.releases.url>http://dev.quemsi.test/repository/maven-releases/</nexus.releases.url>
+		<nexus.snapshots.url>http://dev.quemsi.test/repository/maven-snapshots/</nexus.snapshots.url>
 	</properties>
 	<scm>
 		<developerConnection>scm:git:https://github.com/quemsi/quemsi-model.git</developerConnection>
@@ -19,17 +20,31 @@
 	</scm>
 	<distributionManagement>
 		<repository>
-			<id>maven-repository</id>
-			<url>${local.dist.repository}</url>
+			<id>maven-releases</id>
+			<url>${nexus.releases.url}</url>
 		</repository>
+		<snapshotRepository>
+			<id>maven-snapshots</id>
+			<url>${nexus.snapshots.url}</url>
+		</snapshotRepository>
 	</distributionManagement>
 	<repositories>
-    <repository>
-      <id>local-repo</id>
-      <name>Local Repository</name>
-      <url>${local.dist.repository}</url>
-    </repository>
-  </repositories>
+		<repository>
+			<id>maven-releases</id>
+			<url>${nexus.releases.url}</url>
+			<releases><enabled>true</enabled></releases>
+			<snapshots><enabled>false</enabled></snapshots>
+		</repository>
+		<repository>
+			<id>maven-snapshots</id>
+			<url>${nexus.snapshots.url}</url>
+			<releases><enabled>false</enabled></releases>
+			<snapshots>
+				<enabled>true</enabled>
+				<updatePolicy>always</updatePolicy>
+			</snapshots>
+		</repository>
+	</repositories>
 	<dependencies>
 		<dependency>
 			<groupId>com.quemsi</groupId>
