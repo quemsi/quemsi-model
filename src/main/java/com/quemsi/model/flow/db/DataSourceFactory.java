@@ -11,6 +11,7 @@ import javax.sql.DataSource;
 
 import com.quemsi.commons.util.Exceptions;
 import com.quemsi.commons.util.LogMessage;
+import com.quemsi.model.dto.DatasourcePermissionReport;
 import com.quemsi.model.dto.DatasourceType;
 import com.quemsi.model.flow.db.mongodb.DatasourceFactoryMongo;
 import com.quemsi.model.flow.db.stats.CatalogStatsResult;
@@ -88,5 +89,13 @@ public interface DataSourceFactory {
 			rs.close();
 			return true;
 		}
+	}
+
+	/**
+	 * Which flow steps this login can run. Null when this engine does not check permissions.
+	 * A failure to probe is a note on the report, not a failed connection.
+	 */
+	default DatasourcePermissionReport inspectPermissions() {
+		return null;
 	}
 }

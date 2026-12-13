@@ -22,7 +22,9 @@ import com.quemsi.commons.util.BaseRuntimeException;
 import com.quemsi.commons.util.CommonOps;
 import com.quemsi.commons.util.Exceptions;
 import com.quemsi.commons.util.LogMessage;
+import com.quemsi.model.dto.DatasourcePermissionReport;
 import com.quemsi.model.dto.DatasourceType;
+import com.quemsi.model.flow.db.sqlserver.SqlServerPermissions.Snapshot;
 import com.quemsi.model.flow.db.DDLService;
 import com.quemsi.model.flow.db.DMLService;
 import com.quemsi.model.flow.db.DataSourceFactory;
@@ -400,6 +402,88 @@ order by schema_name(t.schema_id), t.name, fic.column_id
         }
     }
 
+	static final String SQL_PERMISSION_SNAPSHOT = """
+SELECT
+	DB_NAME() AS db_name,
+	USER_NAME() AS db_user,
+	IS_MEMBER('db_owner') AS is_owner,
+	IS_MEMBER('db_datareader') AS is_reader,
+	IS_MEMBER('db_datawriter') AS is_writer,
+	IS_MEMBER('db_ddladmin') AS is_ddladmin,
+	HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'SELECT') AS can_select,
+	HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'INSERT') AS can_insert,
+	HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'DELETE') AS can_delete,
+	HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'ALTER') AS can_alter,
+	HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE') AS can_create_table,
+	HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION') AS can_view_definition
+""";
+
+	static final String SQL_DEFINITION_PROBE = """
+SELECT TOP (0) d.referencing_id
+FROM sys.sql_expression_dependencies d
+""";
+
+	@Override
+	public DatasourcePermissionReport inspectPermissions() {
+		try (Connection conn = getDataSource().getConnection()) {
+			Snapshot snapshot = readPermissionSnapshot(conn);
+			boolean definitionProbeOk = false;
+			String note = null;
+			try (PreparedStatement probe = conn.prepareStatement(SQL_DEFINITION_PROBE);
+					ResultSet ignored = probe.executeQuery()) {
+				definitionProbeOk = true;
+			} catch (SQLException probeError) {
+				if (isExpressionDependencyDenied(probeError)) {
+					definitionProbeOk = false;
+				} else {
+					log.warn("SQL Server definition probe failed: {}", probeError.toString());
+					note = "Could not confirm access to object definitions: " + probeError.getMessage();
+					definitionProbeOk = snapshot.owner() || snapshot.viewDefinition();
+				}
+			}
+			Snapshot evaluated = new Snapshot(
+					snapshot.databaseName(), snapshot.databaseUser(), snapshot.owner(), snapshot.dataReader(),
+					snapshot.dataWriter(), snapshot.ddlAdmin(), snapshot.select(), snapshot.insert(), snapshot.delete(),
+					snapshot.alter(), snapshot.createTable(), snapshot.viewDefinition(), definitionProbeOk);
+			DatasourcePermissionReport report = SqlServerPermissions.evaluate(evaluated, isReadOnly());
+			report.setNote(note);
+			return report;
+		} catch (Exception e) {
+			log.warn("SQL Server permission check failed: {}", e.toString());
+			return DatasourcePermissionReport.builder()
+					.note("Could not check SQL Server permissions: " + e.getMessage())
+					.build();
+		}
+	}
+
+	private static Snapshot readPermissionSnapshot(Connection conn) throws SQLException {
+		try (PreparedStatement statement = conn.prepareStatement(SQL_PERMISSION_SNAPSHOT);
+				ResultSet rs = statement.executeQuery()) {
+			if (!rs.next()) {
+				throw new SQLException("SQL Server permission snapshot returned no row");
+			}
+			return new Snapshot(
+					rs.getString("db_name"),
+					rs.getString("db_user"),
+					flag(rs, "is_owner"),
+					flag(rs, "is_reader"),
+					flag(rs, "is_writer"),
+					flag(rs, "is_ddladmin"),
+					flag(rs, "can_select"),
+					flag(rs, "can_insert"),
+					flag(rs, "can_delete"),
+					flag(rs, "can_alter"),
+					flag(rs, "can_create_table"),
+					flag(rs, "can_view_definition"),
+					false);
+		}
+	}
+
+	private static boolean flag(ResultSet rs, String column) throws SQLException {
+		int value = rs.getInt(column);
+		return !rs.wasNull() && value != 0;
+	}
+
     @Override
     public DbModel getDbModel(Consumer<LogMessage> progress) {
 		long startTime = System.currentTimeMillis();
@@ -772,6 +856,14 @@ order by schema_name(t.schema_id), t.name, fic.column_id
 		}catch(BaseRuntimeException e){
 			throw e;
 		}catch(Exception e){
+			if (isExpressionDependencyDenied(e)) {
+				throw Exceptions.server("view-definition-permission-required")
+						.withExtra("requiredPermission", "VIEW DEFINITION")
+						.withExtra("objectType", "catalog-view")
+						.withExtra("objectName", "sql_expression_dependencies")
+						.withCause(e)
+						.get();
+			}
 			throw Exceptions.server("unable-to-build-dbmodel").withCause(e).get();
 		}
 		return dbModel;
@@ -784,6 +876,24 @@ order by schema_name(t.schema_id), t.name, fic.column_id
 			log.info("{}", message);
 		}
 		progress.accept(message);
+	}
+
+	/**
+	 * SQL Server reports a missing VIEW DEFINITION grant as error 229 on
+	 * {@code sys.sql_expression_dependencies} in {@code mssqlsystemresource}.
+	 */
+	static boolean isExpressionDependencyDenied(Throwable error) {
+		Throwable current = error;
+		while (current != null) {
+			if (current instanceof SQLException sql
+					&& sql.getErrorCode() == 229
+					&& sql.getMessage() != null
+					&& sql.getMessage().toLowerCase().contains("sql_expression_dependencies")) {
+				return true;
+			}
+			current = current.getCause();
+		}
+		return false;
 	}
 
 	/**

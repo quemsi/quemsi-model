@@ -1,5 +1,6 @@
 package com.quemsi.model.dto.agent.onapi;
 
+import com.quemsi.model.dto.DatasourcePermissionReport;
 import com.quemsi.model.dto.agent.AgentCommandSync;
 
 import lombok.Builder;
@@ -15,6 +16,7 @@ public class TestDatasourceResult extends AgentCommandSync{
     private String message;
     private int errorCode;
     private String errorMessage;
+    private DatasourcePermissionReport permissions;
 
     @Builder
     public TestDatasourceResult(Long agentId, Long correlationId, long timeoutMilis, boolean success, int errorCode, String message, String errorMessage){
