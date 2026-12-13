@@ -1,26 +1,25 @@
 package com.quemsi.model.flow.db.sqlserver;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import com.quemsi.model.dto.DatasourcePermissionReport;
-import com.quemsi.model.dto.DatasourcePermissionReport.GrantHint;
-import com.quemsi.model.dto.DatasourcePermissionReport.StepPermission;
+import com.quemsi.model.flow.db.FlowStepPermissions;
 
 /**
  * Maps a SQL Server permission snapshot to Backup, Clear, Drop, and Restore.
  * The definition probe is authoritative: a denied catalog query blocks every step that reads the model.
  */
 public final class SqlServerPermissions {
-	public static final String BACKUP = "Backup";
-	public static final String CLEAR = "Clear";
-	public static final String DROP = "Drop";
-	public static final String RESTORE = "Restore";
+	public static final String BACKUP = FlowStepPermissions.BACKUP;
+	public static final String CLEAR = FlowStepPermissions.CLEAR;
+	public static final String DROP = FlowStepPermissions.DROP;
+	public static final String RESTORE = FlowStepPermissions.RESTORE;
 
-	public static final String READ_ROWS = "READ_ROWS";
-	public static final String READ_DEFINITIONS = "READ_DEFINITIONS";
-	public static final String WRITE_ROWS = "WRITE_ROWS";
-	public static final String CHANGE_OBJECTS = "CHANGE_OBJECTS";
+	public static final String READ_ROWS = FlowStepPermissions.READ_ROWS;
+	public static final String READ_DEFINITIONS = FlowStepPermissions.READ_DEFINITIONS;
+	public static final String WRITE_ROWS = FlowStepPermissions.WRITE_ROWS;
+	public static final String CHANGE_OBJECTS = FlowStepPermissions.CHANGE_OBJECTS;
 
 	private SqlServerPermissions() {
 	}
@@ -47,60 +46,22 @@ public final class SqlServerPermissions {
 		boolean changeObjects = snapshot.owner() || snapshot.ddlAdmin() || (snapshot.alter() && snapshot.createTable());
 		boolean readDefinitions = snapshot.definitionProbeOk();
 
-		boolean backup = readRows && readDefinitions;
-		boolean clear = readDefinitions && writeRows;
-		boolean drop = readDefinitions && changeObjects;
-		boolean restore = readDefinitions && writeRows && changeObjects;
-
-		List<StepPermission> steps = new ArrayList<>();
-		steps.add(step(BACKUP, backup));
-		if (!readOnly) {
-			steps.add(step(CLEAR, clear));
-			steps.add(step(DROP, drop));
-			steps.add(step(RESTORE, restore));
-		}
-
-		List<String> reported = steps.stream().map(StepPermission::getName).toList();
-		List<GrantHint> grants = new ArrayList<>();
+		Map<String, String> grants = new LinkedHashMap<>();
 		if (!readDefinitions) {
-			addGrant(grants, READ_DEFINITIONS, List.of(BACKUP, CLEAR, DROP, RESTORE),
-					useAnd(snapshot.databaseName(), "GRANT VIEW DEFINITION TO " + bracket(snapshot.databaseUser()) + ";"),
-					reported);
+			grants.put(READ_DEFINITIONS, useAnd(snapshot.databaseName(), "GRANT VIEW DEFINITION TO " + bracket(snapshot.databaseUser()) + ";"));
 		}
 		if (!readRows) {
-			addGrant(grants, READ_ROWS, List.of(BACKUP),
-					useAnd(snapshot.databaseName(), "ALTER ROLE db_datareader ADD MEMBER " + bracket(snapshot.databaseUser()) + ";"),
-					reported);
+			grants.put(READ_ROWS, useAnd(snapshot.databaseName(), "ALTER ROLE db_datareader ADD MEMBER " + bracket(snapshot.databaseUser()) + ";"));
 		}
 		if (!writeRows) {
-			addGrant(grants, WRITE_ROWS, List.of(CLEAR, RESTORE),
-					useAnd(snapshot.databaseName(), "ALTER ROLE db_datawriter ADD MEMBER " + bracket(snapshot.databaseUser()) + ";"),
-					reported);
+			grants.put(WRITE_ROWS, useAnd(snapshot.databaseName(), "ALTER ROLE db_datawriter ADD MEMBER " + bracket(snapshot.databaseUser()) + ";"));
 		}
 		if (!changeObjects) {
-			addGrant(grants, CHANGE_OBJECTS, List.of(DROP, RESTORE),
-					useAnd(snapshot.databaseName(), "ALTER ROLE db_ddladmin ADD MEMBER " + bracket(snapshot.databaseUser()) + ";"),
-					reported);
+			grants.put(CHANGE_OBJECTS, useAnd(snapshot.databaseName(), "ALTER ROLE db_ddladmin ADD MEMBER " + bracket(snapshot.databaseUser()) + ";"));
 		}
-
-		return DatasourcePermissionReport.builder()
-				.databaseName(snapshot.databaseName())
-				.databaseUser(snapshot.databaseUser())
-				.steps(steps)
-				.grants(grants)
-				.build();
-	}
-
-	private static StepPermission step(String name, boolean allowed) {
-		return StepPermission.builder().name(name).allowed(allowed).build();
-	}
-
-	private static void addGrant(List<GrantHint> grants, String capability, List<String> unlocks, String sql, List<String> reported) {
-		List<String> relevant = unlocks.stream().filter(reported::contains).toList();
-		if (relevant.isEmpty()) {
-			return;
-		}
-		grants.add(GrantHint.builder().capability(capability).unlocks(relevant).sql(sql).build());
+		return FlowStepPermissions.report(
+				snapshot.databaseName(), snapshot.databaseUser(), readOnly,
+				readRows, readDefinitions, writeRows, changeObjects, grants);
 	}
 
 	static String useAnd(String databaseName, String statement) {

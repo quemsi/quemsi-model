@@ -27,6 +27,7 @@ import com.quemsi.commons.util.BaseRuntimeException;
 import com.quemsi.commons.util.CommonOps;
 import com.quemsi.commons.util.Exceptions;
 import com.quemsi.commons.util.LogMessage;
+import com.quemsi.model.dto.DatasourcePermissionReport;
 import com.quemsi.model.dto.DatasourceType;
 import com.quemsi.model.flow.db.DDLService;
 import com.quemsi.model.flow.db.DMLService;
@@ -858,6 +859,18 @@ where tc.OWNER in {inValues}
 		}
 		log.info("Oracle datasource {} using connected user {} as default schema", getName(), currentSchema);
 		return Set.of(currentSchema.trim().toUpperCase());
+	}
+
+	@Override
+	public DatasourcePermissionReport inspectPermissions() {
+		try (Connection conn = getDataSource().getConnection()) {
+			return OraclePermissions.inspect(conn, resolveSchemas(conn), isReadOnly());
+		} catch (Exception e) {
+			log.warn("Oracle permission check failed: {}", e.toString());
+			return DatasourcePermissionReport.builder()
+					.note("Could not check Oracle permissions: " + e.getMessage())
+					.build();
+		}
 	}
 
 	@Override

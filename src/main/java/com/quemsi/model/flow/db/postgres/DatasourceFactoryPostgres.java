@@ -19,6 +19,7 @@ import javax.sql.DataSource;
 import com.quemsi.commons.util.CommonOps;
 import com.quemsi.commons.util.Exceptions;
 import com.quemsi.commons.util.LogMessage;
+import com.quemsi.model.dto.DatasourcePermissionReport;
 import com.quemsi.model.dto.DatasourceType;
 import com.quemsi.model.flow.db.DDLService;
 import com.quemsi.model.flow.db.DMLService;
@@ -776,6 +777,18 @@ order by table_schema, table_name, trigger_name
 		}
 		log.info("Postgres datasource {} using default schema {}", getName(), currentSchema);
 		return Set.of(currentSchema.trim());
+	}
+
+	@Override
+	public DatasourcePermissionReport inspectPermissions() {
+		try (Connection conn = getDataSource().getConnection()) {
+			return PostgresPermissions.inspect(conn, resolveSchemas(conn), isReadOnly());
+		} catch (Exception e) {
+			log.warn("PostgreSQL permission check failed: {}", e.toString());
+			return DatasourcePermissionReport.builder()
+					.note("Could not check PostgreSQL permissions: " + e.getMessage())
+					.build();
+		}
 	}
 
 	private void reportProgress(Consumer<LogMessage> progress, LogMessage message) {

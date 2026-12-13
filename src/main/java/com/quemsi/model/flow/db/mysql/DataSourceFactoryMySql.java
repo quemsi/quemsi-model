@@ -21,6 +21,7 @@ import javax.sql.DataSource;
 import com.quemsi.commons.util.CommonOps;
 import com.quemsi.commons.util.Exceptions;
 import com.quemsi.commons.util.LogMessage;
+import com.quemsi.model.dto.DatasourcePermissionReport;
 import com.quemsi.model.dto.DatasourceType;
 import com.quemsi.model.flow.db.DDLService;
 import com.quemsi.model.flow.db.DMLService;
@@ -212,6 +213,18 @@ WHERE vtu.VIEW_SCHEMA = ?
 		} catch (SQLException e) {
 			log.warn("Catalog table stats skipped: {}", e.toString());
 			return CatalogStatsResult.failed("Catalog statistics were not available.");
+		}
+	}
+
+	@Override
+	public DatasourcePermissionReport inspectPermissions() {
+		try (Connection conn = getDataSource().getConnection()) {
+			return MysqlPermissions.inspect(conn, getDbName(), isReadOnly());
+		} catch (Exception e) {
+			log.warn("MySQL permission check failed: {}", e.toString());
+			return DatasourcePermissionReport.builder()
+					.note("Could not check MySQL permissions: " + e.getMessage())
+					.build();
 		}
 	}
 
