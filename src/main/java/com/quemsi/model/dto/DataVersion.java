@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.quemsi.commons.persistence.BaseDto;
+import com.quemsi.model.flow.db.stats.TableStatsSnapshot;
 import com.quemsi.model.flow.subset.SubsetSnapshot;
 
 import lombok.Builder;
@@ -23,7 +24,8 @@ public class DataVersion extends BaseDto<Long>{
 
 	@Builder
 	public DataVersion(Long id, NamedEntityReference data, List<Tag> tags, List<DataFile> files, LocalDateTime createdAt,
-			String descript, String agentVersion, DatasourceType datasourceType, SubsetSnapshot subsetSnapshot){
+			String descript, String agentVersion, DatasourceType datasourceType, SubsetSnapshot subsetSnapshot,
+			TableStatsSnapshot tableStats){
 		super(id, true);
 		this.data = data;
 		this.tags = tags;
@@ -33,6 +35,7 @@ public class DataVersion extends BaseDto<Long>{
 		this.agentVersion = agentVersion;
 		this.datasourceType = datasourceType;
 		this.subsetSnapshot = subsetSnapshot;
+		this.tableStats = tableStats;
 	}
     private NamedEntityReference data;
 	private NamedEntityReference storage;
@@ -46,6 +49,11 @@ public class DataVersion extends BaseDto<Long>{
 	private DatasourceType datasourceType;
 	/** Subset definition + table counts when this backup used subsetting; null otherwise. */
 	private SubsetSnapshot subsetSnapshot;
+	/**
+	 * Largest-table summary captured while the backup ran. Null on versions created
+	 * before table statistics were stored.
+	 */
+	private TableStatsSnapshot tableStats;
 	private Long companyId;
 	/** Reserved system tag name for {@link #datasourceType} (UI tag filters). */
 	public static final String DB_TAG = "db";

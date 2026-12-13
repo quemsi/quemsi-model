@@ -58,6 +58,21 @@ public interface DMLService extends AutoCloseable{
 		throw unsupportedSubset();
 	}
 
+	/**
+	 * Same as {@link #browseRows(DbTable, String, Integer, Integer)}.
+	 * When {@code knownTotal} is non-negative the implementation must not count.
+	 * When {@code countIfUnknown} is false and there is no known total, {@code totalCount} is {@code -1}.
+	 */
+	default SubsetBrowseResult browseRows(DbTable table, String whereFragment, Integer pageSize, Integer page,
+			Long knownTotal, boolean countIfUnknown) {
+		return browseRows(table, whereFragment, pageSize, page);
+	}
+
+	/** Exact count with a JDBC or driver time limit. {@code queryTimeoutSeconds} of 0 means no limit. */
+	default long countRows(DbTable table, int queryTimeoutSeconds) {
+		return countRows(table);
+	}
+
 	/** Whether this DML service supports subset backups. */
 	default boolean supportsSubset() {
 		return false;

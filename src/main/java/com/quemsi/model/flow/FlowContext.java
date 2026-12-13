@@ -15,6 +15,7 @@ import com.quemsi.model.dto.FlowExecutionStatus;
 import com.quemsi.model.dto.Tag;
 import com.quemsi.model.flow.file.BackupArchive;
 import com.quemsi.model.flow.process.DbModelProcessor;
+import com.quemsi.model.flow.db.stats.TableStatsSnapshot;
 import com.quemsi.model.flow.subset.SubsetSnapshot;
 import com.quemsi.model.util.QuemsiTemp;
 
@@ -85,6 +86,14 @@ public class FlowContext {
 			return;
 		}
 		dataVersion.setSubsetSnapshot(snapshot);
+	}
+
+	/** Attaches the short table-statistics summary to the data version for persistence. */
+	public void recordTableStats(TableStatsSnapshot snapshot) {
+		if (dataVersion == null) {
+			return;
+		}
+		dataVersion.setTableStats(snapshot);
 	}
 	
 	public boolean inError() {

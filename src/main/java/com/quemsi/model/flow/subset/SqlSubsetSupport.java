@@ -61,18 +61,67 @@ public final class SqlSubsetSupport {
         return " WHERE (" + whereFragment.trim() + ")";
     }
 
+    public static final int BROWSE_COUNT_TIMEOUT_SECONDS = 5;
+
     public static long countRows(Connection conn, DbTable table, String whereFragment,
             TableQuoter tableQuoter) throws SQLException {
+        return countRows(conn, table, whereFragment, tableQuoter, 0);
+    }
+
+    public static long countRows(Connection conn, DbTable table, String whereFragment,
+            TableQuoter tableQuoter, int queryTimeoutSeconds) throws SQLException {
         SubsetPredicateValidator.validate(whereFragment);
         String sql = "SELECT COUNT(*) FROM " + tableQuoter.quote(table) + " " + SubsetPredicateValidator.TABLE_ALIAS
             + whereClause(whereFragment);
-        try (PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-            if (rs.next()) {
-                return rs.getLong(1);
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (queryTimeoutSeconds > 0) {
+                ps.setQueryTimeout(queryTimeoutSeconds);
             }
-            return 0L;
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getLong(1);
+                }
+                return 0L;
+            }
         }
+    }
+
+    /**
+     * @return a known total, a freshly counted total, or {@code -1} when the count was skipped or timed out
+     */
+    static long resolveBrowseTotal(Connection conn, DbTable table, String whereFragment, TableQuoter tableQuoter,
+            Long knownTotal, boolean countIfUnknown) throws SQLException {
+        if (knownTotal != null && knownTotal >= 0) {
+            return knownTotal;
+        }
+        if (!countIfUnknown) {
+            return -1L;
+        }
+        try {
+            return countRows(conn, table, whereFragment, tableQuoter, BROWSE_COUNT_TIMEOUT_SECONDS);
+        } catch (SQLException e) {
+            if (isQueryTimeout(e)) {
+                return -1L;
+            }
+            throw e;
+        }
+    }
+
+    private static boolean isQueryTimeout(SQLException error) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current instanceof java.sql.SQLTimeoutException) {
+                return true;
+            }
+            if (current instanceof SQLException sql && "57014".equals(sql.getSQLState())) {
+                return true;
+            }
+        }
+        String message = error.getMessage();
+        if (message == null) {
+            return false;
+        }
+        String lower = message.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("timeout") || lower.contains("canceling statement");
     }
 
     public static Set<String> selectPrimaryKeys(Connection conn, DbTable table, String whereFragment, Integer limit,
@@ -507,15 +556,22 @@ public final class SqlSubsetSupport {
     public static SubsetBrowseResult browseRows(Connection conn, DbTable table, String whereFragment,
             Integer pageSize, Integer page, TableQuoter tableQuoter, ColumnQuoter columnQuoter, LimitStyle limitStyle)
             throws SQLException {
+        return browseRows(conn, table, whereFragment, pageSize, page, tableQuoter, columnQuoter, limitStyle, null, true);
+    }
+
+    public static SubsetBrowseResult browseRows(Connection conn, DbTable table, String whereFragment,
+            Integer pageSize, Integer page, TableQuoter tableQuoter, ColumnQuoter columnQuoter, LimitStyle limitStyle,
+            Long knownTotal, boolean countIfUnknown) throws SQLException {
         if (CommonHelpers.isEmptyOrNull(table.getPkColumnNames())) {
-            return browseRowsNoPrimaryKey(conn, table, whereFragment, pageSize, page, tableQuoter, limitStyle);
+            return browseRowsNoPrimaryKey(conn, table, whereFragment, pageSize, page, tableQuoter, limitStyle,
+                    knownTotal, countIfUnknown);
         }
         if (!StringUtils.isEmptyOrNull(whereFragment)) {
             SubsetPredicateValidator.validate(whereFragment);
         }
         int size = normalizeBrowseLimit(pageSize);
         int pageNum = normalizeBrowsePage(page);
-        long total = countRows(conn, table, whereFragment, tableQuoter);
+        long total = resolveBrowseTotal(conn, table, whereFragment, tableQuoter, knownTotal, countIfUnknown);
         List<String> pkCols = table.getPkColumnNames();
         List<String> displayCols = new ArrayList<>(pkCols);
         for (DbColumn col : table.orderedColumns()) {
@@ -569,12 +625,18 @@ public final class SqlSubsetSupport {
      */
     public static SubsetBrowseResult browseRowsNoPrimaryKey(Connection conn, DbTable table, String whereFragment,
             Integer pageSize, Integer page, TableQuoter tableQuoter, LimitStyle limitStyle) throws SQLException {
+        return browseRowsNoPrimaryKey(conn, table, whereFragment, pageSize, page, tableQuoter, limitStyle, null, true);
+    }
+
+    public static SubsetBrowseResult browseRowsNoPrimaryKey(Connection conn, DbTable table, String whereFragment,
+            Integer pageSize, Integer page, TableQuoter tableQuoter, LimitStyle limitStyle,
+            Long knownTotal, boolean countIfUnknown) throws SQLException {
         if (!StringUtils.isEmptyOrNull(whereFragment)) {
             SubsetPredicateValidator.validate(whereFragment);
         }
         int size = normalizeBrowseLimit(pageSize);
         int pageNum = normalizeBrowsePage(page);
-        long total = countRows(conn, table, whereFragment, tableQuoter);
+        long total = resolveBrowseTotal(conn, table, whereFragment, tableQuoter, knownTotal, countIfUnknown);
         String from = tableQuoter.quote(table) + " " + SubsetPredicateValidator.TABLE_ALIAS;
         String where = whereClause(whereFragment);
         int offset = pageNum * size;

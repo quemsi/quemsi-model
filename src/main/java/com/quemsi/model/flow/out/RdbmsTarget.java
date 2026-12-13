@@ -78,12 +78,9 @@ public class RdbmsTarget extends AbstractStorage {
         return datasourceFactory.getName();
     }
 
-    /** Row budget = archive batchSize (page shape) × restore parallelism. */
-    public static int deriveRowBudget(Integer archiveBatchSize, int restoreParallelism) {
-        int pageRows = archiveBatchSize != null && archiveBatchSize > 0
-            ? archiveBatchSize
-            : DEFAULT_BATCH_SIZE;
-        return Math.max(1, restoreParallelism) * pageRows;
+    /** In-flight pages. Each page costs one permit, whatever its row count. */
+    public static int deriveRowBudget(int restoreParallelism) {
+        return Math.max(1, restoreParallelism);
     }
 
     /** The Oracle user that should own restored tables: the datasource schema when one is set, otherwise the login. */
@@ -149,7 +146,7 @@ public class RdbmsTarget extends AbstractStorage {
             // and circularIgnore are recalculated from referenceInfos.
             dbModel.build();
 
-            rowBudget = deriveRowBudget(dbModel.getBatchSize(), parallelism);
+            rowBudget = deriveRowBudget(parallelism);
             inFlightRows = new Semaphore(rowBudget);
 
             Set<ReferenceInfo> allFks = new LinkedHashSet<>();
@@ -171,7 +168,7 @@ public class RdbmsTarget extends AbstractStorage {
             context.logStepInfo(context.getCurrentStep(),
                 LogMessage.info("schema is created with {} tables", dbModel.getTables().size()));
             context.logStepInfo(context.getCurrentStep(),
-                LogMessage.info("restoring with parallelism={} archiveBatchSize={} rowBudget={}",
+                LogMessage.info("restoring with parallelism={} archiveBatchSize={} inFlightPages={}",
                     parallelism, dbModel.getBatchSize(), rowBudget));
 
             ExecutorService tablePool = Executors.newFixedThreadPool(Math.max(1, parallelism));
@@ -351,7 +348,7 @@ public class RdbmsTarget extends AbstractStorage {
                     try (InputStream pageIn = archive.open(pageEntry)) {
                         dataPage = objectMapper.readValue(pageIn, DataPage.class);
                     }
-                    int cost = Math.max(1, dataPage.getSize());
+                    int cost = 1;
                     if (cost > rowBudget) {
                         throw Exceptions.badRequest("page-exceeds-max-in-flight-rows")
                             .withExtra("table", table.qualifiedName())

@@ -31,6 +31,8 @@ import com.quemsi.model.dto.DatasourceType;
 import com.quemsi.model.flow.db.DDLService;
 import com.quemsi.model.flow.db.DMLService;
 import com.quemsi.model.flow.db.DataSourceFactory;
+import com.quemsi.model.flow.db.stats.CatalogStatsResult;
+import com.quemsi.model.flow.db.stats.CatalogTableStats;
 import com.quemsi.model.flow.db.RsHelper;
 import com.quemsi.model.flow.db.cross.IdentityFlags;
 import com.quemsi.model.flow.db.sql.DbColumn;
@@ -439,6 +441,19 @@ where tc.OWNER in {inValues}
 			instance = new HikariDataSource(config);
 		}
 		return instance;
+	}
+
+	@Override
+	public CatalogStatsResult readCatalogStats(Set<String> schemas) {
+		if (schemas == null || schemas.isEmpty()) {
+			return CatalogStatsResult.empty();
+		}
+		try (Connection conn = getDataSource().getConnection()) {
+			return CatalogStatsResult.ok(CatalogTableStats.oracle(conn, schemas));
+		} catch (SQLException e) {
+			log.warn("Catalog table stats skipped: {}", e.toString());
+			return CatalogStatsResult.failed("Catalog statistics were not available.");
+		}
 	}
 
 	@Override

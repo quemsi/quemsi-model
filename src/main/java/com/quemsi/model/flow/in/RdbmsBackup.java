@@ -37,6 +37,10 @@ import com.quemsi.model.flow.db.sql.DbModel.ReferenceInfo;
 import com.quemsi.model.flow.db.sql.DbTable;
 import com.quemsi.model.flow.file.StagingBackupWriter;
 import com.quemsi.model.flow.in.TableDataPage.Request;
+import com.quemsi.model.flow.db.stats.CatalogStatsResult;
+import com.quemsi.model.flow.db.stats.TableStat;
+import com.quemsi.model.flow.db.stats.TableStatsAdvisor;
+import com.quemsi.model.flow.db.stats.TableStatsSnapshot;
 import com.quemsi.model.flow.subset.SubsetConfig;
 import com.quemsi.model.flow.subset.SubsetPlan;
 import com.quemsi.model.flow.subset.SubsetPlanner;
@@ -69,9 +73,9 @@ public class RdbmsBackup implements Source {
     private int rowBudget;
     private ExecutorService pagePool;
 
-    /** Row budget = batchSize (page shape) × backup parallelism. */
-    public static int deriveRowBudget(int batchSize, int parallelism) {
-        return Math.max(1, parallelism) * Math.max(1, batchSize);
+    /** In-flight pages. Each page costs one permit, whatever its row count. */
+    public static int deriveRowBudget(int parallelism) {
+        return Math.max(1, parallelism);
     }
 
     /** Pages to fan out for a table given row count and page size. */
@@ -94,7 +98,7 @@ public class RdbmsBackup implements Source {
         StagingBackupWriter stagingWriter = new StagingBackupWriter(stagingDir);
         stagingWriter.setObjectMapper(dataMapper);
 
-        rowBudget = deriveRowBudget(batchSize, parallelism);
+        rowBudget = deriveRowBudget(parallelism);
         inFlightRows = new Semaphore(rowBudget);
         pagePool = Executors.newFixedThreadPool(Math.max(1, parallelism));
 
@@ -110,6 +114,20 @@ public class RdbmsBackup implements Source {
             String dbModelJson = dataMapper.writeValueAsString(dbModel);
             stagingWriter.writeDbModel(dbModelJson);
             context.logStepInfo(context.getCurrentStep(), LogMessage.info("Wrote db-model.json to staging"));
+
+            CatalogStatsResult catalogStats = CatalogStatsResult.empty();
+            try {
+                catalogStats = datasource.readCatalogStats(dbModel.getSchemas());
+                if (catalogStats.getWarning() != null) {
+                    context.logStepWarn(context.getCurrentStep(), catalogStats.getWarning());
+                } else {
+                    context.logStepInfo(context.getCurrentStep(),
+                            LogMessage.info("catalog table stats for {} tables", catalogStats.getTables().size()));
+                }
+            } catch (RuntimeException e) {
+                catalogStats = CatalogStatsResult.failed("Catalog statistics were not available.");
+                context.logStepWarn(context.getCurrentStep(), "catalog table stats skipped");
+            }
 
             activeSubsetPlan = null;
             if (subset != null && subset.isActive()) {
@@ -140,12 +158,13 @@ public class RdbmsBackup implements Source {
             context.logStepInfo(context.getCurrentStep(),
                 LogMessage.info("{} tables will be backed up", tables.size()));
             context.logStepInfo(context.getCurrentStep(),
-                LogMessage.info("backing up with parallelism={} batchSize={} rowBudget={} subset={}",
+                LogMessage.info("backing up with parallelism={} batchSize={} inFlightPages={} subset={}",
                     parallelism, batchSize, rowBudget, activeSubsetPlan != null));
 
             final SubsetPlan subsetPlan = activeSubsetPlan;
+            final Map<String, TableStat> catalogByTable = TableStatsAdvisor.catalogIndex(catalogStats.getTables());
             List<ForkJoinTask<Boolean>> tasks = tables.stream()
-                .map(table -> new RdmsBackupTask(table, stagingWriter, context, ignoreConstraints, subsetPlan))
+                .map(table -> new RdmsBackupTask(table, stagingWriter, context, ignoreConstraints, subsetPlan, catalogByTable))
                 .map(t -> {
                     ForkJoinTask<Boolean> task = pool.submit(t);
                     taskRegistry.put(t.getTable().getName(), task);
@@ -159,6 +178,12 @@ public class RdbmsBackup implements Source {
             if (!result) {
                 throw Exceptions.server("backup-failed").withCause(firstFailure.get()).get();
             }
+            TableStatsSnapshot tableStats = TableStatsAdvisor.assemble(dbModel, catalogStats.getTables(),
+                    stagingWriter.writtenByTable(), batchSize, parallelism, catalogStats.getWarning());
+            stagingWriter.writeTableStats(dataMapper.writeValueAsString(tableStats));
+            context.recordTableStats(TableStatsAdvisor.forVersion(tableStats));
+            context.logStepInfo(context.getCurrentStep(),
+                    LogMessage.info("Wrote table-stats.json ({} tables)", tableStats.getTableCount()));
             context.logStepInfo(context.getCurrentStep(),
                 LogMessage.info("Backup staging complete under {}", stagingDir));
         } catch (BaseRuntimeException e) {
@@ -214,14 +239,16 @@ public class RdbmsBackup implements Source {
         private FlowContext context;
         Set<String> ignoreConstraints;
         private SubsetPlan subsetPlan;
+        private Map<String, TableStat> catalogByTable;
 
         public RdmsBackupTask(DbTable table, StagingBackupWriter stagingWriter, FlowContext context,
-                Set<String> ignoreConstraints, SubsetPlan subsetPlan) {
+                Set<String> ignoreConstraints, SubsetPlan subsetPlan, Map<String, TableStat> catalogByTable) {
             this.table = table;
             this.stagingWriter = stagingWriter;
             this.context = context;
             this.ignoreConstraints = ignoreConstraints;
             this.subsetPlan = subsetPlan;
+            this.catalogByTable = catalogByTable;
         }
 
         @Override
@@ -260,7 +287,8 @@ public class RdbmsBackup implements Source {
                 long totalRows;
                 List<String> orderedKeys = null;
                 try (DMLService dmlService = datasource.dmlService()) {
-                    pageSize = dmlService.getTablePageSize(batchSize, table);
+                    int requested = TableStatsAdvisor.pageRowsForTable(catalogByTable, table.qualifiedName(), batchSize);
+                    pageSize = dmlService.getTablePageSize(requested, table);
                     if (subsetPlan != null) {
                         orderedKeys = new ArrayList<>(subsetPlan.keysFor(table.qualifiedName()));
                         totalRows = orderedKeys.size();
@@ -288,7 +316,7 @@ public class RdbmsBackup implements Source {
                         return false;
                     }
                     final int pn = pageNum;
-                    int cost = Math.max(1, pageSize);
+                    int cost = 1;
                     if (cost > rowBudget) {
                         throw Exceptions.badRequest("page-exceeds-max-in-flight-rows")
                             .withExtra("table", table.qualifiedName())

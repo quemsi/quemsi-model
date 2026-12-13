@@ -37,18 +37,13 @@ public class PageSizeAndRowBudgetTest {
 	}
 
 	@Test
-	public void deriveRowBudget_usesArchiveBatchSizeTimesRestoreParallelism() {
-		assertThat(RdbmsTarget.deriveRowBudget(10_000, 10), equalTo(100_000));
-		assertThat(RdbmsTarget.deriveRowBudget(null, 10), equalTo(RdbmsTarget.DEFAULT_BATCH_SIZE * 10));
-		assertThat(RdbmsTarget.deriveRowBudget(0, 5), equalTo(RdbmsTarget.DEFAULT_BATCH_SIZE * 5));
-		assertThat(RdbmsTarget.deriveRowBudget(2_000, 1), equalTo(2_000));
-	}
-
-	@Test
-	public void deriveRowBudget_backup_usesBatchSizeTimesParallelism() {
-		assertThat(RdbmsBackup.deriveRowBudget(10_000, 10), equalTo(100_000));
-		assertThat(RdbmsBackup.deriveRowBudget(2_000, 1), equalTo(2_000));
-		assertThat(RdbmsBackup.deriveRowBudget(500, 0), equalTo(500));
+	public void deriveRowBudget_isOneSlotPerParallelPage() {
+		assertThat(RdbmsTarget.deriveRowBudget(10), equalTo(10));
+		assertThat(RdbmsTarget.deriveRowBudget(1), equalTo(1));
+		assertThat(RdbmsTarget.deriveRowBudget(0), equalTo(1));
+		assertThat(RdbmsBackup.deriveRowBudget(10), equalTo(10));
+		assertThat(RdbmsBackup.deriveRowBudget(1), equalTo(1));
+		assertThat(RdbmsBackup.deriveRowBudget(0), equalTo(1));
 	}
 
 	@Test
@@ -75,16 +70,15 @@ public class PageSizeAndRowBudgetTest {
 	}
 
 	@Test
-	public void rowBudget_semaphoreAllowsParallelismFullPages() {
-		int batchSize = 10_000;
+	public void rowBudget_semaphoreAllowsParallelismPages() {
 		int parallelism = 10;
-		int budget = RdbmsTarget.deriveRowBudget(batchSize, parallelism);
+		int budget = RdbmsTarget.deriveRowBudget(parallelism);
 		Semaphore inFlightRows = new Semaphore(budget);
 		for (int i = 0; i < parallelism; i++) {
-			assertThat(inFlightRows.tryAcquire(batchSize), equalTo(true));
+			assertThat(inFlightRows.tryAcquire(1), equalTo(true));
 		}
 		assertThat(inFlightRows.tryAcquire(1), equalTo(false));
-		inFlightRows.release(batchSize);
-		assertThat(inFlightRows.tryAcquire(batchSize), equalTo(true));
+		inFlightRows.release(1);
+		assertThat(inFlightRows.tryAcquire(1), equalTo(true));
 	}
 }

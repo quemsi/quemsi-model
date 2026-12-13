@@ -4,15 +4,19 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.quemsi.commons.util.Exceptions;
 import com.quemsi.model.flow.in.TableData;
 import com.quemsi.model.flow.in.TableData.DataPage;
 import com.quemsi.model.flow.in.TableDataMeta;
+import com.quemsi.model.flow.db.stats.TableWriteStat;
 import com.quemsi.model.flow.in.TableDataPage;
 import com.quemsi.model.util.CommonConstants;
 import com.quemsi.model.util.CommonHelpers;
@@ -59,6 +63,24 @@ public class StagingBackupWriter {
         }
     }
 
+    public void writeTableStats(String json) {
+        try {
+            Files.createDirectories(stagingRoot);
+            Path target = stagingRoot.resolve(CommonConstants.TABLE_STATS_FILE_NAME);
+            Files.writeString(target, json, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw Exceptions.server("unable-to-write-table-stats-staging").withCause(e).get();
+        }
+    }
+
+    /** Rows and serialized bytes written so far, including tables finished with no pages. */
+    public List<TableWriteStat> writtenByTable() {
+        List<TableWriteStat> rows = new ArrayList<>();
+        statsByTable.forEach((table, stats) -> rows.add(
+                new TableWriteStat(table, stats.totalRecords.get(), stats.writtenBytes.get())));
+        return rows;
+    }
+
     public void persist(TableDataPage tableDataPage) {
         String qualifiedName = tableDataPage.getRequest().getTable().qualifiedName();
         int pageNum = tableDataPage.getRequest().getPageNum();
@@ -88,6 +110,7 @@ public class StagingBackupWriter {
             objectMapper.writeValue(pagePath.toFile(), page);
             stats.totalPages.incrementAndGet();
             stats.totalRecords.addAndGet(page.getSize());
+            stats.writtenBytes.addAndGet(Files.size(pagePath));
             log.debug("Wrote staging page {} for {} ({} rows)", pageNum, qualifiedName, page.getSize());
         } catch (IOException e) {
             throw Exceptions.server("unable-to-write-page-staging")
@@ -114,6 +137,7 @@ public class StagingBackupWriter {
             if (pageSizeHint != null) {
                 stats.pageSize = pageSizeHint;
             }
+            statsByTable.put(qualifiedName, stats);
         } else if (pageSizeHint != null && stats.pageSize <= 0) {
             stats.pageSize = pageSizeHint;
         }
@@ -145,5 +169,6 @@ public class StagingBackupWriter {
         String dataFormat = TableData.FORMAT_TABULAR;
         final AtomicInteger totalPages = new AtomicInteger();
         final AtomicInteger totalRecords = new AtomicInteger();
+        final AtomicLong writtenBytes = new AtomicLong();
     }
 }

@@ -13,6 +13,7 @@ import com.quemsi.commons.util.Exceptions;
 import com.quemsi.commons.util.LogMessage;
 import com.quemsi.model.dto.DatasourceType;
 import com.quemsi.model.flow.db.mongodb.DatasourceFactoryMongo;
+import com.quemsi.model.flow.db.stats.CatalogStatsResult;
 import com.quemsi.model.flow.db.mysql.DataSourceFactoryMySql;
 import com.quemsi.model.flow.db.postgres.DatasourceFactoryPostgres;
 import com.quemsi.model.flow.db.sql.DbModel;
@@ -48,6 +49,15 @@ public interface DataSourceFactory {
 		return getDbModel(msg -> {});
 	}
 	DbModel getDbModel(Consumer<LogMessage> progress);
+
+	/**
+	 * Estimated rows and bytes from the catalog. One short query. Never scans table data.
+	 * Failures return an empty list and a warning so callers can continue.
+	 */
+	default CatalogStatsResult readCatalogStats(Set<String> schemas) {
+		return CatalogStatsResult.empty();
+	}
+
 	DDLService ddlService() throws SQLException;
 	DMLService dmlService() throws SQLException;
 	DatasourceType type();

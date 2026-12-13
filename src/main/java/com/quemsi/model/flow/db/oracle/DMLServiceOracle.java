@@ -109,13 +109,22 @@ offset ? rows fetch next ? rows only
 
 	@Override
 	public long countRows(DbTable table) {
+		return countRows(table, 0);
+	}
+
+	@Override
+	public long countRows(DbTable table, int queryTimeoutSeconds) {
 		try (Connection conn = dataSource.getConnection();
-			 Statement stmt = conn.createStatement();
-			 ResultSet rs = stmt.executeQuery(String.format("SELECT COUNT(*) FROM %s", quotedTable(table)))) {
-			if (rs.next()) {
-				return rs.getLong(1);
+			 Statement stmt = conn.createStatement()) {
+			if (queryTimeoutSeconds > 0) {
+				stmt.setQueryTimeout(queryTimeoutSeconds);
 			}
-			return 0L;
+			try (ResultSet rs = stmt.executeQuery(String.format("SELECT COUNT(*) FROM %s", quotedTable(table)))) {
+				if (rs.next()) {
+					return rs.getLong(1);
+				}
+				return 0L;
+			}
 		} catch (SQLException e) {
 			throw Exceptions.server("unable-to-count-rows")
 				.withExtra("table", table.qualifiedName())
@@ -166,9 +175,16 @@ offset ? rows fetch next ? rows only
 
 	@Override
 	public SubsetBrowseResult browseRows(DbTable table, String whereFragment, Integer pageSize, Integer page) {
+		return browseRows(table, whereFragment, pageSize, page, null, true);
+	}
+
+	@Override
+	public SubsetBrowseResult browseRows(DbTable table, String whereFragment, Integer pageSize, Integer page,
+			Long knownTotal, boolean countIfUnknown) {
 		try (Connection conn = dataSource.getConnection()) {
 			return SqlSubsetSupport.browseRows(conn, table, whereFragment, pageSize, page,
-				DMLServiceOracle::quotedTable, DMLServiceOracle::quoteIdent, LimitStyle.ORACLE_FETCH);
+				DMLServiceOracle::quotedTable, DMLServiceOracle::quoteIdent, LimitStyle.ORACLE_FETCH,
+				knownTotal, countIfUnknown);
 		} catch (SQLException e) {
 			throw Exceptions.server("unable-to-browse-rows")
 				.withExtra("table", table.qualifiedName())

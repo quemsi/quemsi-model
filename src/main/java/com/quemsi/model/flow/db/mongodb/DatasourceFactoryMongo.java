@@ -35,6 +35,9 @@ import com.quemsi.model.dto.DatasourceType;
 import com.quemsi.model.flow.db.DDLService;
 import com.quemsi.model.flow.db.DMLService;
 import com.quemsi.model.flow.db.DataSourceFactory;
+import com.quemsi.model.flow.db.stats.CatalogStatsResult;
+import com.quemsi.model.flow.db.stats.CatalogTableStats;
+import com.quemsi.model.flow.db.stats.TableStat;
 import com.quemsi.model.flow.db.sql.DbColumn;
 import com.quemsi.model.flow.db.sql.DbModel;
 import com.quemsi.model.flow.db.sql.DbModel.IndexInfo;
@@ -212,6 +215,17 @@ public class DatasourceFactoryMongo implements DataSourceFactory {
     @Override
     public DMLService dmlService() throws SQLException {
         return new DMLServiceMongo(this);
+    }
+
+    @Override
+    public CatalogStatsResult readCatalogStats(Set<String> schemas) {
+        try {
+            List<TableStat> tables = CatalogTableStats.mongo(getDatabase());
+            return CatalogStatsResult.ok(tables);
+        } catch (RuntimeException e) {
+            log.warn("Catalog table stats skipped: {}", e.toString());
+            return CatalogStatsResult.failed("Catalog statistics were not available.");
+        }
     }
 
     @Override

@@ -57,6 +57,27 @@ public class DMLServiceMongo implements DMLService {
         return database().getCollection(table.getName());
     }
 
+    private static long mongoBrowseTotal(MongoCollection<Document> col, Document filter, String whereFragment,
+            Long knownTotal, boolean countIfUnknown) {
+        if (knownTotal != null && knownTotal >= 0) {
+            return knownTotal;
+        }
+        if (!countIfUnknown) {
+            return -1L;
+        }
+        boolean unfiltered = whereFragment == null || whereFragment.isBlank();
+        if (unfiltered) {
+            return col.estimatedDocumentCount();
+        }
+        try {
+            com.mongodb.client.model.CountOptions options = new com.mongodb.client.model.CountOptions()
+                    .maxTime(SqlSubsetSupport.BROWSE_COUNT_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+            return col.countDocuments(filter, options);
+        } catch (com.mongodb.MongoExecutionTimeoutException e) {
+            return -1L;
+        }
+    }
+
     private MongoCollection<Document> collection(String qualifiedOrSimpleName) {
         return database().getCollection(collectionName(qualifiedOrSimpleName));
     }
@@ -73,7 +94,16 @@ public class DMLServiceMongo implements DMLService {
 
     @Override
     public long countRows(DbTable table) {
-        return collection(table).countDocuments();
+        return countRows(table, 0);
+    }
+
+    @Override
+    public long countRows(DbTable table, int queryTimeoutSeconds) {
+        com.mongodb.client.model.CountOptions options = new com.mongodb.client.model.CountOptions();
+        if (queryTimeoutSeconds > 0) {
+            options.maxTime(queryTimeoutSeconds, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        return collection(table).countDocuments(new Document(), options);
     }
 
     @Override
@@ -225,12 +255,18 @@ public class DMLServiceMongo implements DMLService {
 
     @Override
     public SubsetBrowseResult browseRows(DbTable table, String whereFragment, Integer pageSize, Integer page) {
+        return browseRows(table, whereFragment, pageSize, page, null, true);
+    }
+
+    @Override
+    public SubsetBrowseResult browseRows(DbTable table, String whereFragment, Integer pageSize, Integer page,
+            Long knownTotal, boolean countIfUnknown) {
         try {
             int size = SqlSubsetSupport.normalizeBrowseLimit(pageSize);
             int pageNum = SqlSubsetSupport.normalizeBrowsePage(page);
             Document filter = MongoSubsetSupport.parseFilter(whereFragment);
             MongoCollection<Document> col = collection(table);
-            long total = col.countDocuments(filter);
+            long total = mongoBrowseTotal(col, filter, whereFragment, knownTotal, countIfUnknown);
             FindIterable<Document> find = col.find(filter)
                     .sort(Sorts.ascending("_id"))
                     .skip(pageNum * size)

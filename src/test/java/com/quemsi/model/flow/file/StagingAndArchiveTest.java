@@ -3,6 +3,7 @@ package com.quemsi.model.flow.file;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasSize;
 
 import java.nio.file.Files;
@@ -77,6 +78,9 @@ public class StagingAndArchiveTest {
         assertThat(meta.getTotalPages(), equalTo(2));
         assertThat(meta.getTotalRecords(), equalTo(2));
         assertThat(meta.getDataFormat(), equalTo(TableData.FORMAT_TABULAR));
+        assertThat(writer.writtenByTable(), hasSize(1));
+        assertThat(writer.writtenByTable().get(0).getExactRows(), equalTo(2L));
+        assertThat(writer.writtenByTable().get(0).getWrittenBytes(), greaterThan(0L));
 
         DataPage loaded = mapper.readValue(
             tempDir.resolve(CommonHelpers.tablePageEntryName("public.film", 0)).toFile(),
