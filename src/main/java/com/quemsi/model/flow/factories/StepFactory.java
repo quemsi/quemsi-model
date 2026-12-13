@@ -15,6 +15,7 @@ import com.quemsi.model.dto.MaskColumn;
 import com.quemsi.model.dto.UpdateSchemaConfig;
 import com.quemsi.model.dto.UpsertConfig;
 import com.quemsi.model.dto.ClearRedisConfig;
+import com.quemsi.model.flow.AgentBeanNames;
 import com.quemsi.model.flow.From;
 import com.quemsi.model.flow.Step;
 import com.quemsi.model.flow.To;
@@ -51,13 +52,13 @@ public class StepFactory extends AbstractFactory<Step>{
 			Map.entry("StopReplica", (Function<JsonNode, Step>) node -> {
 				String datasource = node.findValue("datasource").asText(null);
 				StopReplica s = new StopReplica();
-				s.setDatasource(context.getBean(datasource, DataSourceFactory.class));
+				s.setDatasource(datasourceFactory(datasource));
 				return s;
 			}),
 			Map.entry("StartReplica", (Function<JsonNode, Step>) node -> {
 				String datasource = node.findValue("datasource").asText(null);
 				StartReplica s = new StartReplica();
-				s.setDatasource(context.getBean(datasource, DataSourceFactory.class));
+				s.setDatasource(datasourceFactory(datasource));
 				return s;
 			}),
 			Map.entry("From", (Function<JsonNode, Step>) node -> {
@@ -95,13 +96,13 @@ public class StepFactory extends AbstractFactory<Step>{
 				clearTables.setAll(all);
 				LinkedList<String> tables = jsonUtils.asLinkedList(node.get("tables"));
 				clearTables.setTables(tables);
-				clearTables.setDatasource(context.getBean(datasource, DataSourceFactory.class));
+				clearTables.setDatasource(datasourceFactory(datasource));
 				return clearTables;
 			}),
 			Map.entry("MySqlScript", (Function<JsonNode, Step>) node ->  {
 				MySqlScript mScript = new MySqlScript();
 				String datasource = node.findValue("datasource").asText(null);
-				mScript.setDatasourceFactory(context.getBean(datasource, DataSourceFactory.class));
+				mScript.setDatasourceFactory(datasourceFactory(datasource));
 				String script = node.findValue("script").asText();
 				mScript.setScript(script);
 				mScript.setSqlParser(context.getBean(SqlParser.class));
@@ -110,7 +111,7 @@ public class StepFactory extends AbstractFactory<Step>{
 			Map.entry("DropTables", (Function<JsonNode, Step>) node ->  {
 				DropTables dropTables = new DropTables();
 				String datasource = node.findValue("datasource").asText(null);
-				dropTables.setDatasource(context.getBean(datasource, DataSourceFactory.class));
+				dropTables.setDatasource(datasourceFactory(datasource));
 				boolean all = jsonUtils.asBoolean(node.findValue("all"), true);
 				dropTables.setAll(all);
 				LinkedList<String> tables = jsonUtils.asLinkedList(node.get("tables"));
@@ -121,7 +122,7 @@ public class StepFactory extends AbstractFactory<Step>{
 			Map.entry("DropOrClear", (Function<JsonNode, Step>) node -> {
 				DropOrClear dropOrClear = new DropOrClear();
 				String datasource = node.findValue("datasource").asText(null);
-				dropOrClear.setDatasource(context.getBean(datasource, DataSourceFactory.class));
+				dropOrClear.setDatasource(datasourceFactory(datasource));
 				boolean all = jsonUtils.asBoolean(node.findValue("all"), true);
 				dropOrClear.setAll(all);
 				dropOrClear.setObjectMapper(context.getBean(ObjectMapper.class));
@@ -149,7 +150,7 @@ public class StepFactory extends AbstractFactory<Step>{
 				ObjectMapper objectMapper = context.getBean(ObjectMapper.class);
 				updateSequences.setObjectMapper(objectMapper);
 				String datasource = node.findValue("datasource").asText(null);
-				updateSequences.setDatasourceFactory(context.getBean(datasource, DataSourceFactory.class));
+				updateSequences.setDatasourceFactory(datasourceFactory(datasource));
 				JsonNode configNode = node.get("config");
 				if(configNode != null) {
 					com.quemsi.model.dto.UpdateSequences config = objectMapper.convertValue(configNode, com.quemsi.model.dto.UpdateSequences.class);
@@ -162,7 +163,7 @@ public class StepFactory extends AbstractFactory<Step>{
 				ObjectMapper objectMapper = context.getBean(ObjectMapper.class);
 				updateSchema.setObjectMapper(objectMapper);
 				String datasource = node.findValue("datasource").asText(null);
-				updateSchema.setDatasourceFactory(context.getBean(datasource, DataSourceFactory.class));
+				updateSchema.setDatasourceFactory(datasourceFactory(datasource));
 				JsonNode configNode = node.get("config");
 				if(configNode != null) {
 					UpdateSchemaConfig config = objectMapper.convertValue(configNode, UpdateSchemaConfig.class);
@@ -175,7 +176,7 @@ public class StepFactory extends AbstractFactory<Step>{
 				ObjectMapper objectMapper = context.getBean(ObjectMapper.class);
 				upsert.setObjectMapper(objectMapper);
 				String datasource = node.findValue("datasource").asText(null);
-				upsert.setDatasourceFactory(context.getBean(datasource, DataSourceFactory.class));
+				upsert.setDatasourceFactory(datasourceFactory(datasource));
 				JsonNode configNode = node.get("config");
 				if(configNode != null) {
 					UpsertConfig config = objectMapper.convertValue(configNode, UpsertConfig.class);
@@ -195,4 +196,8 @@ public class StepFactory extends AbstractFactory<Step>{
 				return clearRedis;
 			})
 			);
+
+	private DataSourceFactory datasourceFactory(String name) {
+		return context.getBean(AgentBeanNames.datasource(name), DataSourceFactory.class);
+	}
 }

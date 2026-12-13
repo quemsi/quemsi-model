@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.quemsi.commons.util.JsonUtils;
+import com.quemsi.model.flow.AgentBeanNames;
 import com.quemsi.model.flow.TableDataObjectMapper;
 import com.quemsi.model.flow.db.DataSourceFactory;
 import com.quemsi.model.flow.in.RdbmsBackup;
@@ -37,7 +38,7 @@ public class SourceFactory extends AbstractFactory<Source>{
 				RdbmsBackup s = new RdbmsBackup();
 				s.setBatchSize(batchSize);
 				s.setParallelism(parallelism);
-				s.setDatasource(context.getBean(datasource, DataSourceFactory.class));
+				s.setDatasource(context.getBean(AgentBeanNames.datasource(datasource), DataSourceFactory.class));
 				s.setDataMapper(TableDataObjectMapper.create());
 				JsonNode subsetNode = node.get("subset");
 				if (subsetNode != null && !subsetNode.isNull()) {
@@ -47,7 +48,7 @@ public class SourceFactory extends AbstractFactory<Source>{
 			},
 			"StoredData", node -> {
  				StoredData sd = new StoredData();
-				sd.setStorage(context.getBean(node.get("storage").asText(), Storage.class));
+				sd.setStorage(context.getBean(AgentBeanNames.storage(node.get("storage").asText()), Storage.class));
 				String version = node.get("version").asText();
 				sd.setVersion(version);
 				JsonNode tagsNode = node.get("tags");

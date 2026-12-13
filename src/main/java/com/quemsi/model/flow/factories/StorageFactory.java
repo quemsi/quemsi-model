@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.quemsi.commons.util.JsonUtils;
+import com.quemsi.model.flow.AgentBeanNames;
 import com.quemsi.model.flow.db.DataSourceFactory;
 import com.quemsi.model.flow.db.sql.SqlParser;
 import com.quemsi.model.flow.out.MySqlDb;
@@ -24,12 +25,12 @@ public class StorageFactory extends AbstractFactory<Storage>{
 	private Map<String, Function<JsonNode, Storage>> builders = Map.of(
 		"Storage", node ->{
 			String name = node.get("name").asText(null);
-			return context.getBean(name, Storage.class);
+			return context.getBean(AgentBeanNames.storage(name), Storage.class);
 		},
 		"MySqlDb", node -> {
 			String datasource = node.get("datasource").asText(null);
 			MySqlDb mySqlDb = new MySqlDb();
-			mySqlDb.setDatasourceFactory(context.getBean(datasource, DataSourceFactory.class));
+			mySqlDb.setDatasourceFactory(context.getBean(AgentBeanNames.datasource(datasource), DataSourceFactory.class));
 			mySqlDb.setSqlParser(context.getBean(SqlParser.class));
 			return mySqlDb;
 		},
@@ -37,7 +38,7 @@ public class StorageFactory extends AbstractFactory<Storage>{
 			String datasource = node.get("datasource").asText(null);
 			int parallelism = jsonUtils.asInteger(node.findValue("parallelism"), 10);
 			RdbmsTarget rdbmsTarget = new RdbmsTarget();
-			rdbmsTarget.setDatasourceFactory(context.getBean(datasource, DataSourceFactory.class));
+			rdbmsTarget.setDatasourceFactory(context.getBean(AgentBeanNames.datasource(datasource), DataSourceFactory.class));
 			rdbmsTarget.setObjectMapper(TableDataObjectMapper.create());
 			rdbmsTarget.setParallelism(parallelism);
 			return rdbmsTarget;
