@@ -26,6 +26,7 @@ import com.quemsi.model.dto.DatasourceType;
 import com.quemsi.model.flow.db.DDLService;
 import com.quemsi.model.flow.db.DMLService;
 import com.quemsi.model.flow.db.DataSourceFactory;
+import com.quemsi.model.flow.db.JdbcPools;
 import com.quemsi.model.flow.db.stats.CatalogStatsResult;
 import com.quemsi.model.flow.db.stats.CatalogTableStats;
 import com.quemsi.model.flow.db.RsHelper;
@@ -149,7 +150,7 @@ WHERE vtu.VIEW_SCHEMA = ?
 	private String username;
 	private String password;
 	private boolean readOnly;
-	private DataSource instance;
+	private HikariDataSource instance;
 
 	@Override
 	public DatasourceType type() {
@@ -158,6 +159,7 @@ WHERE vtu.VIEW_SCHEMA = ?
 
 	@Override
 	public synchronized DataSource getDataSource() {
+		instance = JdbcPools.retainIfCurrent(instance, this.name, this.url, this.username, this.password);
 		if(instance == null) {
 			HikariConfig config = new HikariConfig();
 			config.setJdbcUrl(this.url);

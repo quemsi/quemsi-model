@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -63,6 +64,8 @@ public class DatasourceFactoryMongo implements DataSourceFactory {
     private String password;
     private boolean readOnly;
     private volatile MongoClient mongoClient;
+    /** Connection string the open client was created with. */
+    private String openedConnectionUrl;
 
     @Override
     public DatasourceType type() {
@@ -70,15 +73,34 @@ public class DatasourceFactoryMongo implements DataSourceFactory {
     }
 
     public synchronized MongoClient getMongoClient() {
+        String connectionUrl = buildConnectionUrl();
+        if (mongoClient != null && !Objects.equals(connectionUrl, openedConnectionUrl)) {
+            log.info("Closing Mongo client {} because connection settings changed", name);
+            closeClient();
+        }
         if (mongoClient == null) {
-            String connectionUrl = buildConnectionUrl();
             ConnectionString connectionString = new ConnectionString(connectionUrl);
             resolveDbNameFromConnectionString(connectionString);
             mongoClient = MongoClients.create(MongoClientSettings.builder()
                     .applyConnectionString(connectionString)
                     .build());
+            openedConnectionUrl = connectionUrl;
         }
         return mongoClient;
+    }
+
+    private void closeClient() {
+        if (mongoClient == null) {
+            openedConnectionUrl = null;
+            return;
+        }
+        try {
+            mongoClient.close();
+        } catch (Exception e) {
+            log.warn("Error closing MongoClient for {}", name, e);
+        }
+        mongoClient = null;
+        openedConnectionUrl = null;
     }
 
     String buildConnectionUrl() {
@@ -343,13 +365,6 @@ public class DatasourceFactoryMongo implements DataSourceFactory {
 
     @PreDestroy
     public void destroy() {
-        if (mongoClient != null) {
-            try {
-                mongoClient.close();
-            } catch (Exception e) {
-                log.warn("Error closing MongoClient for {}", name, e);
-            }
-            mongoClient = null;
-        }
+        closeClient();
     }
 }

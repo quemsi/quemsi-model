@@ -2,7 +2,9 @@ package com.quemsi.model.flow.db.mongodb;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.sameInstance;
 
 import org.junit.jupiter.api.Test;
 
@@ -10,6 +12,22 @@ import com.mongodb.ConnectionString;
 import com.mongodb.MongoSocketException;
 
 public class DatasourceFactoryMongoTest {
+
+    @Test
+    public void reopensClientWhenUrlChanges() {
+        DatasourceFactoryMongo factory = new DatasourceFactoryMongo();
+        factory.setName("mongo-demo");
+        factory.setUrl("mongodb://localhost:27017/got_db");
+        factory.setUsername("jon_snow");
+        factory.setPassword("ygritte");
+
+        var first = factory.getMongoClient();
+        factory.setUrl("mongodb://localhost:27017/appdb");
+        var second = factory.getMongoClient();
+
+        assertThat(second, not(sameInstance(first)));
+        factory.destroy();
+    }
 
     @Test
     public void resolvesDbNameFromConnectionStringWhenFieldMissing() {

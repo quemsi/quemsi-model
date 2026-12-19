@@ -32,6 +32,7 @@ import com.quemsi.model.dto.DatasourceType;
 import com.quemsi.model.flow.db.DDLService;
 import com.quemsi.model.flow.db.DMLService;
 import com.quemsi.model.flow.db.DataSourceFactory;
+import com.quemsi.model.flow.db.JdbcPools;
 import com.quemsi.model.flow.db.stats.CatalogStatsResult;
 import com.quemsi.model.flow.db.stats.CatalogTableStats;
 import com.quemsi.model.flow.db.RsHelper;
@@ -425,6 +426,7 @@ where tc.OWNER in {inValues}
 
 	@Override
 	public synchronized DataSource getDataSource() {
+		instance = JdbcPools.retainIfCurrent(instance, this.name, this.url, this.username, this.password);
 		if (instance == null) {
 			HikariConfig config = new HikariConfig();
 			config.setJdbcUrl(this.url);
