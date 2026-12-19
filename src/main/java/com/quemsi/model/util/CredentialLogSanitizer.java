@@ -11,12 +11,16 @@ import com.quemsi.model.dto.AgentModel;
 import com.quemsi.model.dto.AgentModel.AWSS3Drive;
 import com.quemsi.model.dto.AgentModel.AzureBlobDrive;
 import com.quemsi.model.dto.AgentModel.Datasource;
+import com.quemsi.model.dto.AgentModel.FtpDrive;
+import com.quemsi.model.dto.AgentModel.SftpDrive;
 import com.quemsi.model.dto.ClearRedisConfig;
 import com.quemsi.model.dto.agent.TestAWSS3Drive;
 import com.quemsi.model.dto.agent.TestAzureBlobDrive;
 import com.quemsi.model.dto.agent.TestDatasource;
 import com.quemsi.model.dto.agent.PreviewSubset;
+import com.quemsi.model.dto.agent.TestFtpDrive;
 import com.quemsi.model.dto.agent.TestRedis;
+import com.quemsi.model.dto.agent.TestSftpDrive;
 import com.quemsi.model.dto.agent.UpdateAgentModel;
 
 /**
@@ -130,6 +134,48 @@ public final class CredentialLogSanitizer {
             .build();
     }
 
+    public static TestSftpDrive copyMasked(TestSftpDrive source) {
+        if (source == null) {
+            return null;
+        }
+        boolean useEnv = source.isUseEnvVar();
+        return TestSftpDrive.builder()
+            .agentId(source.getAgentId())
+            .correlationId(source.getCorrelationId())
+            .timeoutMilis(source.getTimeoutMilis())
+            .host(source.getHost())
+            .port(source.getPort())
+            .username(SecretMask.forLog(source.getUsername(), useEnv))
+            .authType(source.getAuthType())
+            .password(SecretMask.forLog(source.getPassword(), useEnv))
+            .privateKey(SecretMask.forLog(source.getPrivateKey(), useEnv))
+            .passphrase(SecretMask.forLog(source.getPassphrase(), useEnv))
+            .hostKeyFingerprint(source.getHostKeyFingerprint())
+            .storageRoot(source.getStorageRoot())
+            .useEnvVar(useEnv)
+            .build();
+    }
+
+    public static TestFtpDrive copyMasked(TestFtpDrive source) {
+        if (source == null) {
+            return null;
+        }
+        boolean useEnv = source.isUseEnvVar();
+        return TestFtpDrive.builder()
+            .agentId(source.getAgentId())
+            .correlationId(source.getCorrelationId())
+            .timeoutMilis(source.getTimeoutMilis())
+            .host(source.getHost())
+            .port(source.getPort())
+            .username(SecretMask.forLog(source.getUsername(), useEnv))
+            .password(SecretMask.forLog(source.getPassword(), useEnv))
+            .passiveMode(source.isPassiveMode())
+            .tlsMode(source.getTlsMode())
+            .storageRoot(source.getStorageRoot())
+            .useEnvVar(useEnv)
+            .build();
+    }
+
     public static TestRedis copyMasked(TestRedis source) {
         if (source == null) {
             return null;
@@ -192,6 +238,28 @@ public final class CredentialLogSanitizer {
                 boolean useEnv = drive.isUseEnvVar();
                 drive.setAccessKey(SecretMask.forLog(drive.getAccessKey(), useEnv));
                 drive.setSecretKey(SecretMask.forLog(drive.getSecretKey(), useEnv));
+            }
+        }
+        if (model.getSftpDrives() != null) {
+            for (SftpDrive drive : model.getSftpDrives()) {
+                if (drive == null) {
+                    continue;
+                }
+                boolean useEnv = drive.isUseEnvVar();
+                drive.setUsername(SecretMask.forLog(drive.getUsername(), useEnv));
+                drive.setPassword(SecretMask.forLog(drive.getPassword(), useEnv));
+                drive.setPrivateKey(SecretMask.forLog(drive.getPrivateKey(), useEnv));
+                drive.setPassphrase(SecretMask.forLog(drive.getPassphrase(), useEnv));
+            }
+        }
+        if (model.getFtpDrives() != null) {
+            for (FtpDrive drive : model.getFtpDrives()) {
+                if (drive == null) {
+                    continue;
+                }
+                boolean useEnv = drive.isUseEnvVar();
+                drive.setUsername(SecretMask.forLog(drive.getUsername(), useEnv));
+                drive.setPassword(SecretMask.forLog(drive.getPassword(), useEnv));
             }
         }
     }

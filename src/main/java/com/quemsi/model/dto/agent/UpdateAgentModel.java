@@ -6,7 +6,9 @@ import com.quemsi.model.dto.AgentModel;
 import com.quemsi.model.dto.AgentModel.AzureBlobDrive;
 import com.quemsi.model.dto.AgentModel.AWSS3Drive;
 import com.quemsi.model.dto.AgentModel.Datasource;
+import com.quemsi.model.dto.AgentModel.FtpDrive;
 import com.quemsi.model.dto.AgentModel.LocalDrive;
+import com.quemsi.model.dto.AgentModel.SftpDrive;
 import com.quemsi.model.dto.AgentModel.Storage;
 import com.quemsi.model.dto.AgentModel.Timer;
 import com.quemsi.model.dto.FlowDetail;
@@ -61,6 +63,20 @@ public class UpdateAgentModel extends AgentCommand{
                 model.setAwsS3Drives(new ArrayList<>());
             }
             model.getAwsS3Drives().add(awsS3Drive);
+            return this;
+        }
+        public Builder add(SftpDrive sftpDrive){
+            if(model.getSftpDrives() == null){
+                model.setSftpDrives(new ArrayList<>());
+            }
+            model.getSftpDrives().add(sftpDrive);
+            return this;
+        }
+        public Builder add(FtpDrive ftpDrive){
+            if(model.getFtpDrives() == null){
+                model.setFtpDrives(new ArrayList<>());
+            }
+            model.getFtpDrives().add(ftpDrive);
             return this;
         }
         public Builder add(LocalDrive ld){

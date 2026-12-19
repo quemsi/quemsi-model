@@ -20,6 +20,10 @@ public final class AgentBeanNames {
 		return id("drive", name);
 	}
 
+	public static String localDrive(String name) {
+		return id("drive", name == null ? null : "local:" + name);
+	}
+
 	public static String storage(String name) {
 		return id("storage", name);
 	}

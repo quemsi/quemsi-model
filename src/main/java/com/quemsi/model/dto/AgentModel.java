@@ -13,6 +13,8 @@ public class AgentModel implements Serializable{
     private List<Timer> timers;
     private List<AzureBlobDrive> azureBlobDrives;
     private List<AWSS3Drive> awsS3Drives;
+    private List<SftpDrive> sftpDrives;
+    private List<FtpDrive> ftpDrives;
     private List<LocalDrive> localDrives;
     private List<Storage> storages;
     private List<FlowDetail> flows;
@@ -86,6 +88,40 @@ public class AgentModel implements Serializable{
         private String secretKey;
         private String region;
         private String bucketName;
+        private String storageRoot;
+        private Long capacity;
+        private Long usedSize;
+        private boolean useEnvVar;
+        private boolean active;
+    }
+
+    @Data
+    public static class SftpDrive implements Serializable{
+        private String name;
+        private String host;
+        private int port;
+        private String username;
+        private SftpAuthType authType;
+        private String password;
+        private String privateKey;
+        private String passphrase;
+        private String hostKeyFingerprint;
+        private String storageRoot;
+        private Long capacity;
+        private Long usedSize;
+        private boolean useEnvVar;
+        private boolean active;
+    }
+
+    @Data
+    public static class FtpDrive implements Serializable{
+        private String name;
+        private String host;
+        private int port;
+        private String username;
+        private String password;
+        private boolean passiveMode;
+        private FtpTlsMode tlsMode;
         private String storageRoot;
         private Long capacity;
         private Long usedSize;
